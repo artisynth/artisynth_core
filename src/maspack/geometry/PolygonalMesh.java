@@ -3705,7 +3705,16 @@ public class PolygonalMesh extends MeshBase {
             myBVTreeUpdated = true;
          }
          else if (!myBVTreeUpdated) {
-            tree.update();
+            if (isFixed) {
+               // Vertices of a fixed mesh change only through explicit edits
+               // (e.g., a non-rigid transformGeometry). update() only
+               // enlarges the existing boxes, which then stay loose and make
+               // later queries much slower, so rebuild the tree instead.
+               tree.build (this);
+            }
+            else {
+               tree.update();
+            }
             myBVTreeUpdated = true;
          }
          return tree;

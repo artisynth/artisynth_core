@@ -40,8 +40,9 @@ import maspack.spatialmotion.SpatialInertia;
  * comparison, using linear springs, damped linear springs, or standard linear
  * solids.
  *
- * <p>The pendulum consists of a point mass {@code m} at a height {@code L}
- * above a hinge. The muscles connect the ground to the pendulum at a height
+ * <p>The pendulum consists of a spherical mass {@code m} at a height {@code L}
+ * above a hinge (with a massless rod and crossbar). The muscles connect the
+ * ground to the pendulum at a height
  * {@code b}, with horizontal offsets of {@code +/-a}, so that in the upright
  * position each muscle is vertical with length {@code b}. For small
  * rotations, the pendulum is stable if each muscle has a stiffness greater
@@ -95,6 +96,7 @@ public class HuxleyInvertedPendulum extends RootModel {
    // pendulum geometry and mass
    public static double PENDULUM_LENGTH = 0.3052; // height L of the mass
    public static double PENDULUM_MASS = 30.0;     // mass m
+   public static double MASS_RADIUS = 0.05;       // radius of the spherical mass
    public static double MUSCLE_OFFSET = 0.05;     // horizontal offset a
    public static double INSERTION_HEIGHT = 0.142; // insertion height b
 
@@ -175,12 +177,13 @@ public class HuxleyInvertedPendulum extends RootModel {
       floor.setDynamic (false);
       mech.addRigidBody (floor);
 
-      // pendulum, with its frame origin at the hinge, and all of its mass
-      // concentrated at the top
+      // pendulum, with its frame origin at the hinge, and its mass concentrated
+      // in a sphere at the top (the rod and crossbar are treated as massless)
       RigidBody pendulum = new RigidBody ("pendulum");
       pendulum.setSurfaceMesh (createPendulumMesh (a, b, L));
-      SpatialInertia inertia = new SpatialInertia ();
-      inertia.addPointMass (PENDULUM_MASS, new Vector3d (0, L, 0));
+      SpatialInertia inertia =
+         SpatialInertia.createSphereInertia (PENDULUM_MASS, MASS_RADIUS);
+      inertia.transform (new RigidTransform3d (0, L, 0));
       pendulum.setInertia (inertia);
       mech.addRigidBody (pendulum);
 
@@ -311,7 +314,8 @@ public class HuxleyInvertedPendulum extends RootModel {
          MeshFactory.createCylinder (rodRadius, L, /*nslices=*/24);
       // cylinder is centered on the origin and aligned with z
       mesh.transform (new RigidTransform3d (0, L/2, 0, 0, 0, Math.PI/2));
-      PolygonalMesh mass = MeshFactory.createSphere (0.05, /*nslices=*/24);
+      PolygonalMesh mass =
+         MeshFactory.createSphere (MASS_RADIUS, /*nslices=*/24);
       mass.transform (new RigidTransform3d (0, L, 0));
       mesh.addMesh (mass);
       PolygonalMesh bar = MeshFactory.createBox (2.4*a, 0.015, 0.03);

@@ -77,6 +77,9 @@ public class MeshComponent extends RenderableCompositeBase
       DEFAULT_VERTEX_COLOR_MIXING = ColorMixing.REPLACE;
    protected ColorMixing myVertexColorMixing = DEFAULT_VERTEX_COLOR_MIXING;
 
+   static final public double DEFAULT_NORMAL_RENDER_LEN = 0;
+   protected double myNormalRenderLen = DEFAULT_NORMAL_RENDER_LEN;
+
    static {
       myProps.add (
          "colorInterpolation", "interpolation for vertex coloring", 
@@ -87,6 +90,10 @@ public class MeshComponent extends RenderableCompositeBase
       myProps.add (
          "selectable isSelectable", 
          "true if this mesh is selectable", DEFAULT_SELECTABLE);
+      myProps.add (
+         "normalRenderLen", 
+         "length of rendered mesh normals; 0 disables, < 0 specifies a "+
+         "fraction of the mesh radius", DEFAULT_NORMAL_RENDER_LEN);
    }
 
    public PropertyList getAllPropertyInfo() {
@@ -125,6 +132,7 @@ public class MeshComponent extends RenderableCompositeBase
          mesh.setFixed (true);
          mesh.setColorInterpolation (getColorInterpolation());
          mesh.setVertexColorMixing (getVertexColorMixing());
+         mesh.setNormalRenderLen (getNormalRenderLen());
       }
    }
 
@@ -183,6 +191,38 @@ public class MeshComponent extends RenderableCompositeBase
             mesh.setVertexColorMixing (cmix);
          }
          myVertexColorMixing = cmix;
+      }
+   }
+
+   /**
+    * Queries the length used for rendering the normals of this component's
+    * mesh, as described for {@link #setNormalRenderLen}.
+    *
+    * @return normal rendering length
+    */
+   public double getNormalRenderLen() {
+      return myNormalRenderLen;
+   }
+
+   /**
+    * Sets the length used for rendering the normals of this component's
+    * mesh, as returned by {@link MeshBase#getNormals}. If {@code len > 0}, it
+    * gives the length directly. If {@code len < 0}, the length is set to
+    * {@code |len|} times the mesh radius, defined as half the diagonal of the
+    * mesh's local bounding box. If {@code len = 0}, or the mesh has no
+    * normals, normals are not rendered. Normals are drawn using the {@code
+    * lineColor} and {@code lineStyle} render properties. For solid line
+    * styles, the line radius is computed from the normal length.
+    *
+    * @param len normal rendering length
+    */
+   public void setNormalRenderLen (double len) {
+      if (len != myNormalRenderLen) {
+         MeshBase mesh = getMesh();
+         if (mesh != null) {
+            mesh.setNormalRenderLen (len);
+         }
+         myNormalRenderLen = len;
       }
    }
 
@@ -385,11 +425,6 @@ public class MeshComponent extends RenderableCompositeBase
       if (mesh != null) {
          mesh.updateBounds(pmin, pmax);
       }
-   }
-
-   public void updatePosition (int flags) {
-      MeshBase mesh = getMesh();
-      mesh.notifyVertexPositionsModified();
    }
 
    protected void writeMeshInfo (PrintWriter pw, NumberFormat fmt) 

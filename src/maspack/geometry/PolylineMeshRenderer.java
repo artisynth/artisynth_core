@@ -128,7 +128,8 @@ public class PolylineMeshRenderer  extends MeshRendererBase {
          savedColorInterp =
             renderer.setColorInterpolation (ColorInterpolation.HSV);
       }
-      renderer.setLineColoring (props, highlight);
+      // use edgeColor if set, and lineColor otherwise
+      renderer.setEdgeColoring (props, highlight);
       switch (lineStyle) {
          case LINE: {
             int width = props.getLineWidth();
@@ -150,6 +151,7 @@ public class PolylineMeshRenderer  extends MeshRendererBase {
       if (savedColorInterp != null) {
          renderer.setColorInterpolation (savedColorInterp);
       }
+      renderNormals (renderer, props, highlight);
       renderer.setShading (savedShading);
       renderer.setLineWidth (savedLineWidth);
       renderer.setShading (savedShadeModel);

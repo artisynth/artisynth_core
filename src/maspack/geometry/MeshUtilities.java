@@ -1,11 +1,11 @@
 package maspack.geometry;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 
 import maspack.matrix.LUDecomposition;
 import maspack.matrix.Matrix4d;
@@ -1601,82 +1601,38 @@ public class MeshUtilities {
    }
    
    
-   private static HalfEdge findNextNullBorder(HalfEdge he) {
-      HalfEdge hn = he.next;
-      // ensure never gets stuck with tortoise/hare type of chase
-      int count = 10;
-      int iters = 0;
-      while (hn.opposite != null) {
-         hn = hn.opposite.next;
-         if (hn == he) {
-            return null;
-         }
-         // reset he to catch loop
-         ++iters;
-         if (iters == count) {
-            ++count;
-            iters = 0;
-            he = hn;
-         }
-      }
-      return hn;
-   }
-   
    /**
-    * Attempts to close holes smaller or equal to the given size
+    * Builds a mesh from a triangle list, removing exactly opposed triangle
+    * pairs and zero-volume components, and splitting non-manifold
+    * vertices. See {@link ManifoldMeshBuilder} for more options and for
+    * the resulting topology.
+    *
+    * @param pos vertex positions, used by reference where possible
+    * @param tris triangles, as index triples into {@code pos}, oriented
+    * counter-clockwise about their outward normals. Not modified.
+    * @return built mesh
+    */
+   public static PolygonalMesh buildManifoldMesh (
+      Point3d[] pos, List<int[]> tris) {
+      ArrayList<int[]> copy = new ArrayList<>(tris.size());
+      for (int[] tri : tris) {
+         copy.add (tri.clone());
+      }
+      return new ManifoldMeshBuilder().build (pos, copy);
+   }
+
+   /**
+    * Closes holes with no more than a given number of edges, using a
+    * {@link MeshHoleFiller} with its default settings.
+    *
     * @param mesh mesh to close
     * @param size max number of edges in hole (if {@code <=} 0, closes holes of
     * any size)
     */
    public static void closeHoles(PolygonalMesh mesh, int size) {
-      
-      for (Face f : mesh.getFaces ()) {
-         HalfEdge he = f.he0;
-         do {
-            he.clearVisited ();
-            he = he.next;
-         } while (he != f.he0);
-      }
-      
-      // find holes and close then
-      ArrayList<Vertex3d[]> tris = new ArrayList<Vertex3d[]>();
-      for (Face f : mesh.getFaces ()) {
-         HalfEdge hs = f.he0;
-         do {
-            if (hs.opposite == null && !hs.isVisited ()) {
-               ArrayList<Vertex3d> verts = new ArrayList<>();
-               verts.add (hs.head);
-               hs.setVisited ();
-               int n = 1;
-               
-               // find end of face
-               HalfEdge he = hs;
-               HalfEdge hnext = findNextNullBorder (he);
-               while (hnext != null && hnext != hs) {
-                  ++n;
-                  he = hnext;
-                  verts.add(he.head);
-                  he.setVisited ();
-                  hnext = findNextNullBorder (he);
-               }
-               
-               if (n >= 3 && (size <= 0 || n <= size)) {
-                  Collections.reverse (verts);
-                  Face face = new Face(-1);
-                  Vertex3d[] vtxs = verts.toArray (new Vertex3d[verts.size()]);
-                  face.set (vtxs, vtxs.length, false);
-                  face.triangulate (tris);
-               }
-            }
-            hs = hs.next;
-         } while (hs != f.he0);
-      }
-      
-      // add triangles
-      for (Vertex3d[] tri : tris) {
-         mesh.addFace (tri);
-      }
-         
+      MeshHoleFiller filler = new MeshHoleFiller();
+      filler.setMaxHoleSize (size);
+      filler.fillHoles (mesh);
    }
    
 

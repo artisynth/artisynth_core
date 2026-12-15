@@ -31,10 +31,9 @@ public class PointMesh extends MeshBase {
    PointMeshRenderer myMeshRenderer = null;
 
    // volatile to allow double-checked locking in getBVTree()
-   protected volatile AABBTree myBVTree = null;
+   protected volatile BVTree myBVTree = null;
    protected volatile boolean myBVTreeValid = false;
    // if > 0, causes normals to be rendered
-   protected double myNormalRenderLen = 0;
 
    /** 
     * Invalidates the bvHierarchy
@@ -92,17 +91,6 @@ public class PointMesh extends MeshBase {
    public PointMesh (File file) throws IOException {
       this();
       read (file);
-   }
-
-   public double getNormalRenderLen() {
-      return myNormalRenderLen;
-   }
-
-   public void setNormalRenderLen (double len) {
-      if (myNormalRenderLen != len) {
-         myNormalRenderLen = len;
-         notifyModified();
-      }
    }
 
    public void readBinary (File file) throws IOException {
@@ -275,28 +263,40 @@ public class PointMesh extends MeshBase {
     * itself is not modified while they occur: the tree is built or updated
     * at most once, using double-checked locking.
     */
-   public AABBTree getBVTree() {
-      AABBTree tree = myBVTree;
+   public BVTree getBVTree() {
+      BVTree tree = myBVTree;
       if (tree != null && myBVTreeValid) {
          return tree; // fast path, no lock
       }
       synchronized (this) {
          tree = myBVTree;
          if (tree == null || !myBVTreeValid) {
-            tree = new AABBTree();
-            tree.setMaxLeafElements (8);
-            int numElems = numVertices();
-            Boundable[] elements = 
-               myVertices.toArray(new Boundable[numElems]);
-
-            tree.build (elements, numElems);
-            tree.setBvhToWorld (XMeshToWorld);
+            tree = createBVTree (getEffectiveBVTreeType());
             // publish fully built tree before setting myBVTreeValid
             myBVTree = tree;
             myBVTreeValid = true;
          }
          return tree;
       }
+   }
+
+   /**
+    * {@inheritDoc}
+    */
+   public BVTree createBVTree (BVTree.Type type) {
+      BVTree tree;
+      if (resolveBVTreeType (type) == BVTree.Type.OBB) {
+         tree = new OBBTree();
+      }
+      else {
+         tree = new AABBTree();
+      }
+      tree.setMaxLeafElements (8);
+      int numElems = numVertices();
+      Boundable[] elements = myVertices.toArray(new Boundable[numElems]);
+      tree.build (elements, numElems);
+      tree.setBvhToWorld (XMeshToWorld);
+      return tree;
    }
 
    /**

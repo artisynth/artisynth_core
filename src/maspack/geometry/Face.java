@@ -17,7 +17,6 @@ import maspack.matrix.RigidTransform3d;
 import maspack.matrix.Vector2d;
 import maspack.matrix.Vector3d;
 import maspack.util.ArraySupport;
-import maspack.util.InternalErrorException;
 
 public class Face extends Feature implements Boundable {
    HalfEdge he0; // half edge associated with first vertex
@@ -1264,102 +1263,17 @@ public class Face extends Feature implements Boundable {
    }
 
    /**
-    * Returns a list of Vertex3d[3] representing the 
-    * triangulated faces.  Note that this does not actually
-    * affect the current mesh.
+    * Triangulates this face, adding the triangles to {@code tris} as
+    * Vertex3d[3] arrays with the same orientation as the face. This does
+    * not affect the mesh.
+    *
+    * @param tris receives the triangles
+    * @deprecated Use {@link Polygon3dTriangulator#triangulate(ArrayList,Face)}
+    * instead.
     */
+   @Deprecated
    public void triangulate(ArrayList<Vertex3d[]> tris) {
-      // estimated number of triangles
-      Vertex3d[] verts = getVertices();
-      if (numVertices() == 3) {
-         tris.add(verts);
-         return;
-      }
-
-      int nVerts = verts.length;
-      while (nVerts > 3) {
-         // find the indices of the best chord triangle, add the
-         // corresponding face to the new face list, and remove
-         // the vertex
-         Vertex3d[] chord = bestChord (verts, nVerts);
-         tris.add(chord);
-
-         int j = 0;
-         for (int i=0; i<nVerts; i++) {
-            verts[j] = verts[i];
-            if (chord[1] != verts[i]) {
-               j++;
-            }
-         }
-         nVerts--;
-      }
-      tris.add(new Vertex3d[]{verts[0], verts[1], verts[2]});
-   }
-
-   /**
-    * Returns the maximum cosine of the triangle formed from a set of three
-    * vertices.
-    */
-   private double maxCosine (Vertex3d vtx0, Vertex3d vtx1, Vertex3d vtx2) {
-      Vector3d u01 = new Vector3d();
-      Vector3d u12 = new Vector3d();
-      Vector3d u20 = new Vector3d();
-
-      u01.sub (vtx1.pnt, vtx0.pnt);
-      u01.normalize();
-      u12.sub (vtx2.pnt, vtx1.pnt);
-      u12.normalize();
-      u20.sub (vtx0.pnt, vtx2.pnt);
-      u20.normalize();
-
-      double maxCos = u20.dot (u01);
-      double c = u01.dot (u12);
-      if (c > maxCos) {
-         maxCos = c;
-      }
-      c = u12.dot (u20);
-      if (c > maxCos) {
-         maxCos = c;
-      }
-      return maxCos;
-   }
-
-
-   private Vertex3d[] bestChord (Vertex3d[] vtxs, int nVerts) {
-      if (nVerts < 3) {
-         throw new InternalErrorException ("less than three indices specified");
-      }
-      else if (nVerts == 3) {
-         return new Vertex3d[] { vtxs[0], vtxs[1], vtxs[2] };
-      }
-      else if (nVerts == 4) {
-         double cos301 = maxCosine (vtxs[3], vtxs[0], vtxs[1]);
-         double cos012 = maxCosine (vtxs[0], vtxs[1], vtxs[2]);
-         if (cos301 < cos012) {
-            return new Vertex3d[] { vtxs[3], vtxs[0], vtxs[1] };
-         }
-         else {
-            return new Vertex3d[] { vtxs[0], vtxs[1], vtxs[2] };
-         }
-      }
-      else {
-         double minCos = Double.POSITIVE_INFINITY;
-         int i_min = 0;
-         int i_prev, i_next;
-         for (int i = 0; i < nVerts; i++) {
-
-            i_prev = (i == 0 ? nVerts - 1 : i - 1);
-            i_next = (i == nVerts - 1 ? 0 : i + 1);
-            double cos = maxCosine (vtxs[i_prev], vtxs[i], vtxs[i_next]);
-            if (cos < minCos) {
-               i_min = i;
-               minCos = cos;
-            }
-         }
-         i_prev = (i_min == 0 ? nVerts - 1 : i_min - 1);
-         i_next = (i_min == nVerts - 1 ? 0 : i_min + 1);
-         return new Vertex3d[] { vtxs[i_prev], vtxs[i_min], vtxs[i_next] };
-      }
+      new Polygon3dTriangulator().triangulate (tris, this);
    }
 
    public int getFlags() {

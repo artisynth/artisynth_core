@@ -30,6 +30,7 @@ import artisynth.core.modelbase.TransformGeometryAction;
 import artisynth.core.modelbase.TransformGeometryContext;
 import artisynth.core.util.ArtisynthPath;
 import artisynth.core.util.ScanToken;
+import maspack.geometry.BVTree;
 import maspack.geometry.DistanceGrid;
 import maspack.geometry.GeometryTransformer;
 import maspack.geometry.MeshBase;
@@ -1889,6 +1890,26 @@ public class RigidBody extends Frame implements CollidableBody, HasSurfaceMesh,
       return compound;
    }
 
+   /**
+    * Determines the default BV tree type for a compound collision mesh from
+    * the types of its constituent meshes: AABB if any constituent requests
+    * AABB, otherwise OBB if any requests OBB, and otherwise DEFAULT.
+    */
+   private BVTree.Type getCompoundBVTreeType (
+      ArrayList<MeshComponent> meshes) {
+      BVTree.Type type = BVTree.Type.DEFAULT;
+      for (MeshComponent mcomp : meshes) {
+         BVTree.Type mtype = mcomp.getMesh().getDefaultBVTreeType();
+         if (mtype == BVTree.Type.AABB) {
+            return BVTree.Type.AABB;
+         }
+         else if (mtype == BVTree.Type.OBB) {
+            type = BVTree.Type.OBB;
+         }
+      }
+      return type;
+   }
+
    @Override
    public PolygonalMesh getCollisionMesh() {
       if (myCollisionMeshes.size() > 0) {
@@ -1900,6 +1921,10 @@ public class RigidBody extends Frame implements CollidableBody, HasSurfaceMesh,
                myCompoundCollisionMesh = buildCompoundMesh (myCollisionMeshes);
                myCompoundCollisionMesh.setMeshToWorld (getPose());
             }
+            // check BV tree type each time in case a component's type changed;
+            // the tree is cleared only if the type changes
+            myCompoundCollisionMesh.setDefaultBVTreeType (
+               getCompoundBVTreeType (myCollisionMeshes));
             return myCompoundCollisionMesh;
          }
       }

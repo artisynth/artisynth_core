@@ -178,7 +178,14 @@ public class GenericMeshWriter implements MeshWriter {
    public static void writeMesh (File file, MeshBase mesh)
       throws IOException {
       GenericMeshWriter writer = new GenericMeshWriter (file);
-      writer.writeMesh (mesh);
+      try {
+         writer.writeMesh (mesh);
+      }
+      finally {
+         // close explicitly; relying on finalization can close the stream
+         // while writing is still in progress
+         writer.close();
+      }
    }
 
 

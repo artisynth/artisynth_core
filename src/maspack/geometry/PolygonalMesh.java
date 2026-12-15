@@ -362,75 +362,14 @@ public class PolygonalMesh extends MeshBase {
     * <dl>
     */
    private void updateTopologyPredicates (int printCode) {
-
-      myHasNonManifoldVertices = false;
-      myHasNonManifoldEdges = false;
-      myHasOpenEdges = false;
-      myHasIsolatedVertices = false;
-
-      HashSet<Vertex3d> adjacentVertices = new HashSet<Vertex3d>();
-      // check to see all faces around each vertex form a fan
-      for (int i=0; i<myVertices.size(); i++) {
-         Vertex3d vtx = myVertices.get(i);
-
-         Iterator<HalfEdge> it = vtx.getIncidentHalfEdges();
-         if (it.hasNext()) {
-            int nume = 0;
-            HalfEdge he0 = vtx.firstIncidentHalfEdge();
-           
-            adjacentVertices.clear();
-            while (it.hasNext()) {
-               HalfEdge he = it.next();
-               if (adjacentVertices.contains(he.tail)) {
-                  // there is more than one edge involving this tail
-                  if ((printCode & NON_MANIFOLD_EDGES) != 0) {
-                     System.out.println (
-                        "Multiple edges between "+he.head.getIndex()+
-                        " and "+he.tail.getIndex());                     
-                  }
-                  myHasNonManifoldVertices = true;
-                  myHasNonManifoldEdges = true;
-               }
-               adjacentVertices.add (he.tail);
-               if (he.opposite == null) {
-                  // boundary edge; use this to start fan traverse.
-                  // otherwise, any edge will do.
-                  if ((printCode & OPEN_EDGES) != 0) {
-                     System.out.println (
-                        "Edge "+he.vertexStr()+
-                        " is open (face "+he.getFace().getIndex()+")");
-                  }
-                  myHasOpenEdges = true;
-                  he0 = he;
-               }
-               nume++;
-            }
-            if (!myHasNonManifoldEdges) {
-               HalfEdge heNext = he0.next.opposite;
-               int cnt = 1;
-               while (heNext != null && heNext.head == vtx && heNext != he0) {
-                  heNext = heNext.next.opposite;
-                  cnt++;
-               }
-               if (cnt != nume) {
-                  // some half edges can't be reached by traverse, so not a fan
-                  if ((printCode & NON_MANIFOLD_VERTICES) != 0) {
-                     System.out.println (
-                        "Faces incident to vertex "+vtx.getIndex()+
-                        " are not a fan: num edges="+nume+
-                        " num fan edges=" + cnt);
-                  }
-                  myHasNonManifoldVertices = true;
-               }
-            }
-         }
-         else {
-            if ((printCode & ISOLATED_VERTICES) != 0) {
-               System.out.println (
-                  "Vertex "+vtx.getIndex()+" is isolated");
-            }
-            myHasIsolatedVertices = true;
-         }
+      PolygonalMeshCheck check = new PolygonalMeshCheck();
+      check.checkTopology (this);
+      myHasNonManifoldVertices = check.getNonManifoldVertices().size() > 0;
+      myHasNonManifoldEdges = check.getNonManifoldEdges().size() > 0;
+      myHasOpenEdges = check.getOpenEdges().size() > 0;
+      myHasIsolatedVertices = check.getIsolatedVertices().size() > 0;
+      if (printCode != 0) {
+         check.printTopologyDefects (System.out, printCode);
       }
       myTopologyPredicatesValid = true;
    }
@@ -3693,13 +3632,7 @@ public class PolygonalMesh extends MeshBase {
       synchronized (this) {
          tree = myBVTree;
          if (tree == null) {
-            if (isFixed) {
-               tree = new OBBTree (this, 2);
-            }
-            else {
-               tree = new AABBTree (this);
-            }
-            tree.setBvhToWorld (XMeshToWorld);
+            tree = createBVTree (getEffectiveBVTreeType());
             // publish fully built tree before setting myBVTreeUpdated
             myBVTree = tree;
             myBVTreeUpdated = true;
@@ -3717,6 +3650,60 @@ public class PolygonalMesh extends MeshBase {
     */
    protected BVTree getExistingBVTree() {
       return myBVTree;
+   }
+
+   /**
+    * Returns the bounding volume hierarchy previously created and cached by
+    * {@link #getBVTree}, if it is present and up to date; otherwise returns
+    * {@code null}. Unlike {@link #getBVTree}, this method never builds or
+    * updates a tree.
+    *
+    * @return up-to-date cached tree, or {@code null}
+    */
+   public BVTree getCachedBVTree() {
+      BVTree tree = myBVTree;
+      return (tree != null && myBVTreeUpdated) ? tree : null;
+   }
+
+   /**
+    * Queries whether this mesh holds a bounding volume hierarchy created by
+    * {@link #getBVTree}. The hierarchy may be out of date (if vertex
+    * positions have changed since it was built or updated), in which case
+    * the next call to {@link #getBVTree} updates it, which is generally much
+    * cheaper than building a new one.
+    *
+    * @return {@code true} if this mesh holds a bounding volume hierarchy
+    */
+   public boolean hasBVTree() {
+      return myBVTree != null;
+   }
+
+   /**
+    * {@inheritDoc}
+    *
+    * <p>For polygonal meshes, {@link BVTree.Type#DEFAULT} resolves to
+    * {@code OBB} if the mesh is fixed and {@code AABB} otherwise.
+    */
+   public BVTree.Type resolveBVTreeType (BVTree.Type type) {
+      if (type == null || type == BVTree.Type.DEFAULT) {
+         return isFixed() ? BVTree.Type.OBB : BVTree.Type.AABB;
+      }
+      return type;
+   }
+
+   /**
+    * {@inheritDoc}
+    */
+   public BVTree createBVTree (BVTree.Type type) {
+      BVTree tree;
+      if (resolveBVTreeType (type) == BVTree.Type.OBB) {
+         tree = new OBBTree (this, 2);
+      }
+      else {
+         tree = new AABBTree (this);
+      }
+      tree.setBvhToWorld (XMeshToWorld);
+      return tree;
    }
 
    public void clearBVTree() {

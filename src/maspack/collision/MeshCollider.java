@@ -35,12 +35,29 @@ public class MeshCollider implements AbstractCollider {
 
    public ContactInfo getContacts (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
+      return getContacts (mesh0, mesh1, VertexContactType.NEAREST_FACE);
+   }
 
+   /**
+    * Computes the contact information between two meshes, using
+    * {@code contactType} to specify how penetrating points
+    * should be determined. Returns {@code null} if the meshes
+    * do not intersect.
+    *
+    * @param mesh0 first mesh
+    * @param mesh1 second mesh
+    * @param contactType how penetrating points should be determined
+    * @return contact information, or {@code null} if there is no
+    * intersection
+    */
+   public ContactInfo getContacts (
+      PolygonalMesh mesh0, PolygonalMesh mesh1,
+      VertexContactType contactType) {
 
       mesh0.updateFaceNormals();
       mesh1.updateFaceNormals();
       BVIntersector intersector = new BVIntersector();
-      ContactInfo info = new ContactInfo (mesh0, mesh1);
+      ContactInfo info = new ContactInfo (mesh0, mesh1, contactType);
       info.myIntersections = new ArrayList<TriTriIntersection>();
       boolean didInt = 
          intersector.intersectMeshMesh (info.myIntersections, mesh0, mesh1);

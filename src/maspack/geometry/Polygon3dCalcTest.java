@@ -1027,8 +1027,104 @@ public class Polygon3dCalcTest extends UnitTest {
       calc.triangulate (triVtxs, vtxs, holes);
    }
 
+   // Polygon produced by SurfaceMeshIntersector for a face crossed by a dense
+   // run of nearly collinear contour points. Many of its triangles have
+   // areas below the distance tolerance, which used to cause all ear tests
+   // to be ambiguous and triangulation to fail.
+   static double[] collinearSliverPoly = new double[] {
+      -0.7533995525198021, 0.04751201507348588, 0.6700786310124154,
+      -0.7089470464973641, -0.0185356061867301, 0.739105563769411,
+      -0.7363036101863488, 0.007134161098182936, 0.705740270162975,
+      -0.7531916368619538, 0.046500466479115016, 0.6708290989999816,
+      -0.7532162287825223, 0.04655779070494677, 0.6707782622287775,
+      -0.7532181282091547, 0.046562218303877974, 0.6707743357067777,
+      -0.7532435915223366, 0.04662157376215523, 0.670721697580255,
+      -0.7532448343250012, 0.04662447075836218, 0.670719128440747,
+      -0.7532883618643081, 0.0467259342648896, 0.6706291476866758,
+      -0.7532884726682808, 0.04672619255101799, 0.6706289186311128,
+      -0.7532884760766253, 0.046726200495932624, 0.6706289115853342,
+      -0.7532885323761743, 0.046726331731232335, 0.6706287952020981,
+      -0.7532886983170777, 0.04672671854257495, 0.670628452166681,
+      -0.7532888062619664, 0.04672697016412538, 0.6706282290214575,
+      -0.7532888533069568, 0.04672707982687622, 0.6706281317693777,
+      -0.7532891234760056, 0.04672770959597156, 0.6706275732720419,
+      -0.7532891274766977, 0.04672771892165922, 0.670627565001754,
+      -0.753289141102078, 0.04672775068267509, 0.6706275368351721,
+      -0.7532892754376291, 0.046728063821351744, 0.6706272591347928,
+      -0.7532892906626604, 0.04672809931118382, 0.6706272276613896,
+      -0.7532892952983093, 0.04672811011696829, 0.6706272180785092,
+      -0.7532893276653462, 0.04672818556513505, 0.6706271511689064,
+      -0.7532897208084867, 0.04672910198913325, 0.6706263384577629,
+      -0.7532897321819161, 0.046729128500809486, 0.6706263149464463,
+      -0.7532899061427863, 0.04672953400684493, 0.6706259553320382,
+      -0.7532899087998849, 0.046729540200591335, 0.6706259498392458,
+      -0.7532899416203601, 0.04672961670573156, 0.6706258819922885,
+      -0.7532904498869586, 0.04673080148465894, 0.6706248312962801,
+      -0.7532904521268153, 0.046730806705807135, 0.6706248266660159,
+      -0.7532904708352636, 0.04673085031554908, 0.6706247879916432,
+      -0.7532904742362041, 0.04673085824320473, 0.6706247809611703,
+      -0.7532904986935727, 0.04673091525378747, 0.6706247304025468,
+      -0.7532905030169519, 0.04673092533166517, 0.6706247214651951,
+      -0.7532908779071662, 0.04673179920775156, 0.6706239464867628,
+      -0.7532958013098197, 0.0467671461647862, 0.6705992414743572,
+      -0.7532974380903775, 0.04677889722723768, 0.6705910283163374,
+      -0.7532974779107653, 0.046779183112759325, 0.6705908285026632
+   };
+
+   public void testCollinearSliver() {
+      Vertex3dList vtxs = new Vertex3dList(/*closed=*/true);
+      for (int i=0; i<collinearSliverPoly.length; i+=3) {
+         Vertex3d vtx = new Vertex3d (
+            collinearSliverPoly[i],
+            collinearSliverPoly[i+1],
+            collinearSliverPoly[i+2]);
+         vtx.setIndex (i/3);
+         vtxs.add (vtx);
+      }
+      Vector3d nrm = new Vector3d (
+         0.48463151893730155, -0.4547493044626648, -0.7472184158218041);
+      Polygon3dCalc calc = new Polygon3dCalc (nrm, 6.000000000000001E-13);
+      ArrayList<Vertex3d> triVtxs = new ArrayList<Vertex3d>();
+      if (!calc.triangulate (triVtxs, vtxs, null)) {
+         throw new TestException ("collinear sliver polygon not triangulated");
+      }
+      int ntris = triVtxs.size()/3;
+      if (ntris != vtxs.size()-2) {
+         throw new TestException (
+            "collinear sliver polygon: expected "+(vtxs.size()-2)+
+            " triangles, got "+ntris);
+      }
+      // total signed triangle area should equal the polygon area
+      Vector3d u = new Vector3d();
+      Vector3d v = new Vector3d();
+      Vector3d xprod = new Vector3d();
+      Vector3d sum = new Vector3d();
+      for (int k=0; k<ntris; k++) {
+         Point3d p0 = triVtxs.get(3*k).pnt;
+         u.sub (triVtxs.get(3*k+1).pnt, p0);
+         v.sub (triVtxs.get(3*k+2).pnt, p0);
+         xprod.cross (u, v);
+         sum.add (xprod);
+      }
+      Vector3d psum = new Vector3d();
+      Point3d q0 = vtxs.get(0).pnt;
+      for (int i=1; i<vtxs.size()-1; i++) {
+         u.sub (vtxs.get(i).pnt, q0);
+         v.sub (vtxs.get(i+1).pnt, q0);
+         xprod.cross (u, v);
+         psum.add (xprod);
+      }
+      if (Math.abs (Math.abs(sum.dot(nrm)) - Math.abs(psum.dot(nrm))) >
+          1e-10*Math.abs(psum.dot(nrm))) {
+         throw new TestException (
+            "collinear sliver polygon: triangle area "+sum.dot(nrm)/2+
+            " != polygon area "+psum.dot(nrm)/2);
+      }
+   }
+
    public void test() {
 
+      testCollinearSliver();
       //testSpecial0();
       //testTriangulate ();
       testNearestFeature ();

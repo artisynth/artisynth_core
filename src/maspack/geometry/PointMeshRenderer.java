@@ -6,10 +6,7 @@
  */
 package maspack.geometry;
 
-import java.util.ArrayList;
 
-import maspack.matrix.Point3d;
-import maspack.matrix.Vector3d;
 import maspack.render.RenderObject;
 import maspack.render.RenderProps;
 import maspack.render.Renderer;
@@ -27,35 +24,8 @@ public class PointMeshRenderer extends MeshRendererBase {
    // with and without shading
    // change pointStyle, pointColor, pointRadius
 
-   // Use to determine if/when the render object needs to be rebuilt
-   protected class PointRobSignature extends RobSignature {
-      double normalLen;
-      public PointRobSignature (
-         PointMesh mesh, RenderProps props) {
-         super (mesh, props);
-         this.normalLen = mesh.getNormalRenderLen();
-      }
-     
-      public boolean equals (RobSignature other) {
-         if (other instanceof PointRobSignature) {
-            PointRobSignature pother = (PointRobSignature)other;
-            return (super.equals (pother) &&
-                    pother.normalLen == normalLen);
-         }
-         else {
-            return false;
-         }
-      }
-   }
-
    public PointMeshRenderer(PointMesh mesh) {
       super(mesh);
-   }
-
-   @Override
-   protected RobSignature createSignature (
-      MeshBase mesh, RenderProps props) {
-      return new PointRobSignature ((PointMesh)mesh, props);
    }
 
    @Override
@@ -76,19 +46,6 @@ public class PointMeshRenderer extends MeshRendererBase {
             tidxs != null ? tidxs[i] : -1);
          r.addPoint (i);            
       }
-      Point3d tip = new Point3d();
-      double normalLen = pmesh.getNormalRenderLen();
-      if (normalLen > 0 && pmesh.hasNormals()) {
-         ArrayList<Vector3d> nrmls = pmesh.getNormals();
-         for (int i=0; i<numv; i++) {
-            Point3d pnt = pmesh.getVertex(i).pnt;
-            tip.scaledAdd (normalLen, nrmls.get(nidxs[i]), pnt);
-            r.addPosition ((float)tip.x, (float)tip.y, (float)tip.z);
-            r.addVertex (numv+i, nidxs[i], -1, -1);
-            r.addLine (i, numv+i);
-         }
-      }
-      
       return r;
    }
 
@@ -156,11 +113,7 @@ public class PointMeshRenderer extends MeshRendererBase {
       if (savedColorInterp != null) {
          renderer.setColorInterpolation (savedColorInterp);
       }
-      if (mesh.getNormalRenderLen() > 0) {
-         renderer.setLineWidth (props.getLineWidth());
-         renderer.setLineColoring (props, highlight);
-         renderer.drawLines (rob);
-      }
+      renderNormals (renderer, props, highlight);
       
       renderer.setLineWidth (savedLineWidth);
       renderer.setShading (savedShadeModel);

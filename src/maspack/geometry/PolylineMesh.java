@@ -32,7 +32,7 @@ public class PolylineMesh extends MeshBase {
    PolylineMeshRenderer myMeshRenderer = null;
 
    // volatile to allow double-checked locking in getBVTree()
-   protected volatile AABBTree myBVTree = null;
+   protected volatile BVTree myBVTree = null;
    protected volatile boolean myBVTreeValid = false;
    protected int renderSkip = 0;   // render every 1+skip lines
    
@@ -494,16 +494,15 @@ public class PolylineMesh extends MeshBase {
     * itself is not modified while they occur: the tree is built or updated
     * at most once, using double-checked locking.
     */
-   public AABBTree getBVTree() {
-      AABBTree tree = myBVTree;
+   public BVTree getBVTree() {
+      BVTree tree = myBVTree;
       if (tree != null && myBVTreeValid) {
          return tree; // fast path, no lock
       }
       synchronized (this) {
          tree = myBVTree;
          if (tree == null) {
-            tree = new AABBTree (this, 8);
-            tree.setBvhToWorld (XMeshToWorld);
+            tree = createBVTree (getEffectiveBVTreeType());
             // publish fully built tree before setting myBVTreeValid
             myBVTree = tree;
             myBVTreeValid = true;
@@ -514,6 +513,21 @@ public class PolylineMesh extends MeshBase {
          }
          return tree;
       }
+   }
+
+   /**
+    * {@inheritDoc}
+    */
+   public BVTree createBVTree (BVTree.Type type) {
+      BVTree tree;
+      if (resolveBVTreeType (type) == BVTree.Type.OBB) {
+         tree = new OBBTree (this, 8);
+      }
+      else {
+         tree = new AABBTree (this, 8);
+      }
+      tree.setBvhToWorld (XMeshToWorld);
+      return tree;
    }
 
    /**

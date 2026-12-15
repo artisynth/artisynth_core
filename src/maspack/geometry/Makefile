@@ -24,16 +24,21 @@ JAVA_TEST_PROGRAMS = \
 	FaceTest \
 	GeometryUtilsTest \
 	HalfEdgeTest \
+	ManifoldMeshBuilderTest \
 	MeshFactoryTest \
+	MeshHoleFillerTest \
 	MeshRayIntersectionTest \
+	MeshReconditionerTest \
 	MeshUtilitiesTest \
 	NagataInterpolatorTest \
 	PlaneDerivTest \
 	Polygon2dTest \
 	Polygon3dTest \
 	Polygon3dCalcTest \
+	Polygon3dTriangulatorTest \
 	PolygonIntersectorTest \
 	PolygonalMeshTest \
+	PolygonalMeshCheckTest \
 	PolylineMeshTest \
 	PointMeshTest \
 	QuadraticUtilsTest \

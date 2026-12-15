@@ -11,9 +11,130 @@ import maspack.render.RenderableUtils;
 import maspack.util.*;
 
 /**
- * A collider that determines the intersection between two meshes by first
- * identifying and tracing the intersection contours between the meshes, and
- * then using these to determine the interpenetration regions.
+ * Computes the intersection between two triangular meshes, {@code mesh0} and
+ * {@code mesh1}, and uses it to find contact regions and to construct CSG
+ * (constructive solid geometry) meshes. The intersection is described by
+ * <i>intersection contours</i> ({@link IntersectionContour}): sequences of
+ * {@link IntersectionPoint}s along which the surfaces of the two meshes
+ * cross.
+ *
+ * <h2>Functionality</h2>
+ *
+ * <ul>
+ * <li><b>Contours:</b> {@link #findContours} returns the intersection
+ * contours between two meshes.
+ *
+ * <li><b>Penetration regions:</b> {@link
+ * #findContoursAndRegions(PolygonalMesh,RegionType,PolygonalMesh,RegionType)
+ * findContoursAndRegions()} also finds, on each mesh, the {@link
+ * PenetrationRegion}s bounded by the contours that lie inside (or outside)
+ * the other mesh. Contours and regions are returned in a {@link
+ * ContactInfo}, which can derive further contact information from them,
+ * such as penetrating vertices and contact planes; this is the basis of
+ * contact handling in {@link SurfaceMeshCollider}. {@link
+ * #findRegions(RegionType,RegionType) findRegions()} finds regions for the
+ * most recently computed contours.
+ *
+ * <li><b>CSG operations:</b> {@link #findIntersection}, {@link #findUnion},
+ * {@link #findDifference01}, {@link #findDifference10}, {@link
+ * #findMesh0Inside}, {@link #findMesh0Outside}, {@link #findMesh1Inside}
+ * and {@link #findMesh1Outside} return the boundary mesh of the
+ * corresponding volume. {@link #createCSGMesh(RegionType,RegionType)}
+ * builds such a mesh from the meshes of the most recent intersection query,
+ * so that several CSG meshes can be built for one pair of meshes.
+ * </ul>
+ *
+ * <p>Both meshes must be triangular, and their vertex positions are taken in
+ * world coordinates (as given by each mesh's mesh-to-world transform). Meshes
+ * are normally closed, manifold and consistently oriented with outward
+ * normals. Open meshes are also supported, with some restrictions (see
+ * {@link #createCSGMesh(RegionType,RegionType)}). Tolerances used
+ * internally are relative to the size of the meshes. Relevant settings
+ * include {@link #setReconditionTol}, {@link #setCSGBVTreeType} and {@link
+ * #setRemoveZeroAreaFaces}. An intersector stores the results of its most
+ * recent query and is not thread-safe.
+ *
+ * <h2>How it works</h2>
+ *
+ * <h3>Finding contours</h3>
+ *
+ * <p>Contours are made of the points where an edge of one mesh crosses a
+ * face of the other. To find candidates, the bounding volume trees of the
+ * two meshes are traversed together to find overlapping leaf nodes. Within
+ * these, fast box and plane tests rule out most face pairs, and the
+ * remaining edge-face pairs are tested for intersection. Each test uses
+ * exact arithmetic with symbolic perturbation ({@link
+ * maspack.geometry.RobustPreds}), so that it always gives a definite
+ * answer, even in degenerate cases such as a vertex lying exactly on a
+ * face, and all answers are mutually consistent.
+ *
+ * <p>Each new intersection point seeds a contour, which is traced across
+ * the meshes: from a point where an edge crosses a face, the next point is
+ * found by intersecting the triangles next to that crossing, and so on
+ * until the contour closes or reaches an open mesh edge. Tracing is
+ * combinatorial, and every crossing found is recorded so that it belongs to
+ * only one contour. Contours on closed meshes are always closed. Each
+ * contour is oriented so that the inside part of {@code mesh0} lies to its
+ * left and the inside part of {@code mesh1} lies to its right. Contours
+ * that enclose no area, which arise when the meshes merely touch, are
+ * removed. Points that coincide within tolerance are marked as coincident.
+ *
+ * <h3>Finding penetration regions</h3>
+ *
+ * <p>A region is grown on one mesh starting from a contour, whose
+ * orientation tells which side belongs to the region. Each time the
+ * contour crosses a mesh edge, the end of the edge on that side gives
+ * either a mesh vertex, from which the region is flooded across edges not
+ * crossed by contours, or a point of another contour, which then also
+ * bounds the region. The area of each partly covered face is accumulated
+ * along the way. Contours confined to a single face are grouped afterward
+ * by nesting. Contours that do not divide a mesh are ignored.
+ *
+ * <h3>CSG operations</h3>
+ *
+ * <p>A CSG mesh is made of the parts of each mesh that lie inside or outside
+ * the other, as selected by the region types. By default it is computed by
+ * an engine based on winding levels, which uses the two meshes but not the
+ * contours (an older engine, based on contours and region labels, can be
+ * selected with {@link #setUseNewCSGEngine}). It is built in five steps:
+ *
+ * <ol>
+ * <li><b>Intersection points:</b> every crossing of an edge of one mesh with
+ * a face of the other is found by an exact segment-triangle test. To make
+ * coincident and coplanar configurations definite, {@code mesh0} is
+ * displaced symbolically by an infinitesimal offset along its normals, in a
+ * direction that depends on the operation, with remaining ties broken by
+ * index-based symbolic perturbation. Each crossing becomes one output
+ * vertex, shared by both meshes, and each pair of intersecting faces is
+ * joined by one seam segment between two of these points.
+ *
+ * <li><b>Levels:</b> each vertex gets an integer level, the winding number
+ * of the other mesh about it. Along an edge, the level changes by +1 or -1
+ * at each crossing, which fixes the relative levels within each connected
+ * component; one ray test per component anchors them. The level determines
+ * how many copies of each part of a mesh belong to the result (0 or 1 for
+ * well-formed inputs; negative means reversed).
+ *
+ * <li><b>Assembly:</b> the retained pieces of each edge are found by pairing
+ * start and end events along it, which depends only on the counts and not
+ * on the exact order of nearly coincident points. Seam segments are
+ * directed by the crossing signs, and the edge pieces and seam segments of
+ * each face are linked into loops and triangulated, followed by edge flips
+ * that remove slivers where possible. Faces with no crossings are copied
+ * unchanged, and faces of the subtracted mesh in a difference are reversed.
+ *
+ * <li><b>Mesh build:</b> since all topological decisions are exact, the
+ * result is closed and manifold when the inputs are; pinched vertices are
+ * split, and zero-volume pieces are removed. Degenerate input
+ * configurations can still leave zero-length edges and zero-area
+ * triangles.
+ *
+ * <li><b>Cleanup:</b> if {@link #setReconditionTol} is {@code > 0}, short
+ * edges are welded, ill-shaped triangles are removed by {@link
+ * maspack.geometry.MeshReconditioner}, and zero-thickness sheets (coincident
+ * opposite-facing faces) are cancelled, at the cost of a deviation bounded
+ * by the tolerance. This is recommended when CSG operations are cascaded.
+ * </ol>
  */
 public class SurfaceMeshIntersector {
 
@@ -93,16 +214,29 @@ public class SurfaceMeshIntersector {
       NONE
    }
 
+
    private static boolean printContours = false;
    private static boolean useEmptySegmentProjection = true;
 
    private static final double EPS = 1e-10;
    private static final double DOUBLE_PREC = 2.0e-13;
+   private static final double MACHINE_PREC = 2.220446049250313e-16;
+   // Multiplier for the round-off error estimate used to determine whether
+   // the inside area of a face is zero. Inside areas that are zero up to
+   // round-off have been observed at up to about 2 times the basic
+   // estimate, while genuine (if tiny) areas have been observed at 100 times
+   // or more.
+   private static final double AREA_ROUNDOFF_FACTOR = 20;
 //   boolean myCheckCoincidentOrdering = false;
 
    boolean removeZeroAreaFaces = true;
+   // remove contours that enclose no area. See removeDegenerateContours()
+   boolean myRemoveDegenerateContours = true;
+   double myReconditionTol = 0;
+   // tree type used for CSG operations, and for the current operation
+   BVTree.Type myCSGBVTreeType = BVTree.Type.AABB;
+   private BVTree.Type myTreeType = BVTree.Type.DEFAULT;
    static boolean mergeCoincidentMips = true;
-   static boolean addEmptyFaceVertices = true;
 
    boolean regionAddingDebug = false;
    boolean traceContourDebug = false;
@@ -140,9 +274,7 @@ public class SurfaceMeshIntersector {
       }
 
       PointData[] myMips;
-      PointData[] myXips;
       int myNumMips;
-      int myNumXips;
 
       HalfEdge myEdge;
       Vector3d myUdir;
@@ -248,128 +380,7 @@ public class SurfaceMeshIntersector {
          return -1;                    
       }
 
-      boolean containsMip (IntersectionPoint mip) {
-         return indexOfMip (mip) != -1;
-      }
 
-      void initializeXips() {
-         myXips = new PointData[myNumMips];
-         myNumXips = myNumMips;
-         System.arraycopy (myMips, 0, myXips, 0, myNumMips);
-      }
-
-      void clearXips() {
-         myXips = null;
-         myNumXips = 0;
-      }
-
-      private void ensureXipsCapacity (int minCap) {
-         if (myXips == null) {
-            myXips = new PointData[8];
-         }
-         else if (myXips.length < minCap) {
-            myXips = resizeBuffer (myXips, minCap);
-         }
-      }
-
-      int numXips() {
-         return myNumXips;
-      }
-
-      IntersectionPoint getXip (int idx) {
-         if (idx >= myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         return myXips[idx].pnt;
-      }
-
-      PointData getXipData (int idx) {
-         if (idx >= myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         return myXips[idx];
-      }
-
-      IntersectionPoint getXip (int idx, HalfEdge edge, boolean clockwise) {
-         if (idx >= myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         boolean tailToHead = (edge==myEdge);
-         if (clockwise) {
-            tailToHead = !tailToHead;
-         }
-         if (tailToHead) {
-            return myXips[idx].pnt;
-         }
-         else {
-            return myXips[myNumXips-1-idx].pnt;
-         }
-      }
-
-      void addXip (IntersectionPoint mip) {
-         ensureXipsCapacity (myNumXips+1);
-         myXips[myNumXips++] = new PointData(mip);
-      }
-
-      void addXip (int idx, IntersectionPoint mip, double s) {
-         if (idx < 0 || idx > myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         ensureXipsCapacity (myNumXips+1);
-         if (idx != myNumXips) {
-            System.arraycopy (myXips, idx, myXips, idx+1, myNumXips-idx);
-         }
-         myXips[idx] = new PointData(mip, s);
-         myNumXips++;
-      }
-
-      void setXip (int idx, IntersectionPoint mip) {
-         if (idx >= myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         myXips[idx].pnt = mip;
-      }
-
-      IntersectionPoint removeXip (int idx) {
-         if (idx >= myNumXips) {
-            throw new IndexOutOfBoundsException (rangeErrorMessage(idx));
-         }
-         PointData data = myXips[idx];
-         int numMoved = myNumXips-idx-1;
-         if (numMoved > 0) {
-            System.arraycopy (myXips, idx+1, myXips, idx, numMoved);
-         }
-         myXips[--myNumXips] = null;
-         return data.pnt;
-      }
-
-      int indexOfXip (IntersectionPoint mip) {
-         for (int i=0; i<myNumXips; i++) {
-            if (myXips[i].pnt == mip) {
-               return i;
-            }
-         }
-         return -1;                    
-      }
-
-      int normalizedIndexOfXip (
-         IntersectionPoint mip, HalfEdge edge, boolean clockwise) {
-
-         for (int i=0; i<myNumXips; i++) {
-            if (myXips[i].pnt == mip) {
-               boolean reverse = (edge != myEdge);
-               if (clockwise) {
-                  reverse = !reverse;
-               }
-               return reverse ? myNumXips-1-i : i;
-            }
-         }
-         return -1;                    
-      }
-
-      boolean containsXip (IntersectionPoint mip) {
-         return indexOfXip (mip) != -1;
-      }
 
       double distance (Point3d p) {
          Vector3d tmp = new Vector3d();
@@ -437,14 +448,100 @@ public class SurfaceMeshIntersector {
 
    /**
     * Sets whether zero area faces should be removed when constructing CSG
-    * primitives. A face is taken to have zero area if its area is less that a
-    * tolerance given by double precision times the square of the maximum
-    * ``radius'' of the two meshes.
+    * primitives. This applies to faces that are crossed by intersection
+    * contours: such a face is taken to have zero area if the area of its
+    * portion within a penetration region is less than an estimate of the
+    * round-off error, given by a small multiple of machine precision times
+    * the maximum ``radius'' of the two meshes times the face's longest edge
+    * length.
     */
    public void setRemoveZeroAreaFaces (boolean enable) {
       removeZeroAreaFaces = enable;
    }
    
+   /**
+    * Queries the relative reconditioning tolerance for CSG meshes. See
+    * {@link #setReconditionTol}.
+    *
+    * @return relative reconditioning tolerance
+    */
+   public double getReconditionTol() {
+      return myReconditionTol;
+   }
+
+   /**
+    * Sets a relative tolerance for reconditioning the meshes produced by
+    * CSG operations. If this is {@code > 0}, then each CSG mesh is
+    * processed by {@link MeshReconditioner}, to remove ill-conditioned
+    * triangles, using as both the minimum altitude and the maximum surface
+    * deviation an absolute tolerance given by {@code tol} times the larger
+    * of the radii of the two input meshes. This can improve robustness when
+    * CSG operations are cascaded, at the expense of a small deviation from
+    * the exact geometry. The input meshes are not reconditioned; inputs
+    * with ill-conditioned triangles that do not come from CSG operations
+    * (such as zero-area triangles patching T-junctions) should be
+    * reconditioned by the application, using {@link MeshReconditioner}. The tolerance should be well above the relative
+    * position tolerance used by the intersector (around {@code 2e-13}) and
+    * well below the relative size of features of interest; values between
+    * {@code 1e-8} and {@code 1e-6} are typical. The default value is 0,
+    * which disables reconditioning.
+    *
+    * @param tol relative reconditioning tolerance
+    */
+   public void setReconditionTol (double tol) {
+      myReconditionTol = tol;
+   }
+
+   /**
+    * Queries the type of bounding volume tree used for CSG operations. See
+    * {@link #setCSGBVTreeType}.
+    *
+    * @return tree type for CSG operations
+    */
+   public BVTree.Type getCSGBVTreeType() {
+      return myCSGBVTreeType;
+   }
+
+   /**
+    * Sets the type of bounding volume tree used to find the intersections
+    * between the meshes of a CSG operation. If a mesh's own tree (returned
+    * by {@link MeshBase#getBVTree}) is of this type, it is used; otherwise,
+    * a temporary tree of this type is created. {@link BVTree.Type#DEFAULT}
+    * causes each mesh's own tree to be used. The default value is {@link
+    * BVTree.Type#AABB}, which is much faster to build than an OBB tree,
+    * which is otherwise the default for fixed meshes (including CSG
+    * results). Other intersection queries (such as {@link #findContours})
+    * always use each mesh's own tree.
+    *
+    * @param type tree type for CSG operations
+    */
+   public void setCSGBVTreeType (BVTree.Type type) {
+      myCSGBVTreeType = (type == null ? BVTree.Type.DEFAULT : type);
+   }
+
+   /**
+    * Returns the tree for {@code mesh} used for intersection, according to
+    * {@link #myTreeType}.
+    */
+   private BVTree getBVTree (PolygonalMesh mesh) {
+      BVTree.Type type = myTreeType;
+      if (type == BVTree.Type.DEFAULT ||
+          mesh.getEffectiveBVTreeType() == type) {
+         return mesh.getBVTree();
+      }
+      else {
+         return mesh.createBVTree (type);
+      }
+   }
+
+   /**
+    * Returns the absolute reconditioning tolerance for the current meshes,
+    * which is the relative tolerance times the maximum mesh radius.
+    */
+   private double reconditionTol() {
+      return myReconditionTol*myMaxLength/2;
+   }
+
    /*
     * List of contours generated by the most recent intersection operation.
     */
@@ -660,7 +757,7 @@ public class SurfaceMeshIntersector {
       removeIntersectionFromEdge (mip);
    }
    
-   /*
+   /**
     * Finds and returns a list of the intersection contours between two meshes.
     * If no contours are found the list will have a length of 0. Each
     * contour is composed of a list of {@link IntersectionPoint}s, the segments
@@ -693,6 +790,7 @@ public class SurfaceMeshIntersector {
             }
          }
       }
+      long tp = CsgProfiler.start();
       this.myMesh0 = mesh0;
       this.myMesh1 = mesh1;
       double maxRadius =
@@ -708,19 +806,25 @@ public class SurfaceMeshIntersector {
       if (!mesh0.isTriangular() | !mesh1.isTriangular()) {
          throw new RuntimeException ("collision with non-triangular mesh");
       }
+      tp = CsgProfiler.mark (CsgProfiler.Phase.SETUP, tp);
      
       // Use the meshes' bounding hierarchies to find candidate nodes where
       // triangles may be overlapping.
-      BVTree bvh0 = mesh0.getBVTree();
-      BVTree bvh1 = mesh1.getBVTree();
+      BVTree bvh0 = getBVTree (mesh0);
+      BVTree bvh1 = (mesh1 == mesh0 ? bvh0 : getBVTree (mesh1));
+      tp = CsgProfiler.mark (CsgProfiler.Phase.BVH_BUILD, tp);
       ArrayList<BVNode> nodes0 = new ArrayList<BVNode>();
       ArrayList<BVNode> nodes1 = new ArrayList<BVNode>();
       bvh0.intersectTree (nodes0, nodes1, bvh1);
+      tp = CsgProfiler.mark (CsgProfiler.Phase.BVH_TRAVERSE, tp);
 
       // Look for overlapping triangles and use these as the starting point for
       // tracing the intersection contours. If no contours are found,
       // intersected will be false.
-      return findIntersectionContours (nodes0, nodes1);
+      ArrayList<IntersectionContour> contours =
+         findIntersectionContours (nodes0, nodes1);
+      CsgProfiler.mark (CsgProfiler.Phase.CONTOURS, tp);
+      return contours;
    }
 
    /**
@@ -817,17 +921,51 @@ public class SurfaceMeshIntersector {
    public ContactInfo findContoursAndRegions (
       PolygonalMesh mesh0, RegionType regions0,
       PolygonalMesh mesh1, RegionType regions1) {
+      return findContoursAndRegions (
+         mesh0, regions0, mesh1, regions1, VertexContactType.NEAREST_FACE);
+   }
+
+   /**
+    * Identical to {@link
+    * #findContoursAndRegions(PolygonalMesh,RegionType,PolygonalMesh,RegionType)},
+    * except that {@code contactType} specifies how the penetrating points
+    * of the returned {@link ContactInfo} should be determined.
+    *
+    * @param mesh0 first mesh 
+    * @param regions0 specifies which type of penetration regions should
+    * be computed for <code>mesh0</code>
+    * @param mesh1 second mesh 
+    * @param regions1 specifies which type of penetration regions should
+    * be computed for <code>mesh1</code>
+    * @param contactType how penetrating points should be determined
+    * @return {@link ContactInfo} object containing the contours and regions
+    */
+   public ContactInfo findContoursAndRegions (
+      PolygonalMesh mesh0, RegionType regions0,
+      PolygonalMesh mesh1, RegionType regions1,
+      VertexContactType contactType) {
       
       ArrayList<IntersectionContour> contours = findContours (mesh0, mesh1);
-      return findRegions (contours, mesh0, regions0, mesh1, regions1);
+      return findRegions (
+         contours, mesh0, regions0, mesh1, regions1, contactType);
    }
 
    ContactInfo findRegions (
       ArrayList<IntersectionContour> contours,
       PolygonalMesh mesh0, RegionType regions0,
       PolygonalMesh mesh1, RegionType regions1) {
+      return findRegions (
+         contours, mesh0, regions0, mesh1, regions1,
+         VertexContactType.NEAREST_FACE);
+   }
 
-      ContactInfo cinfo = new ContactInfo (mesh0, mesh1);
+   ContactInfo findRegions (
+      ArrayList<IntersectionContour> contours,
+      PolygonalMesh mesh0, RegionType regions0,
+      PolygonalMesh mesh1, RegionType regions1,
+      VertexContactType contactType) {
+
+      ContactInfo cinfo = new ContactInfo (mesh0, mesh1, contactType);
       cinfo.myContours = contours;
       cinfo.myRegions0 = null;
       cinfo.myRegionsType0 = regions0;
@@ -856,401 +994,6 @@ public class SurfaceMeshIntersector {
       return cinfo;
    }      
 
-   /**
-      State transitions as we track points within a face:
-
-      Start, on edge (effectiveFace == face)
-          off edge
-              nothing
-          on empty segment
-              effectiveFace = segment.opFace
-          on full segment
-              nothing
-
-      On edge (effectiveFace == face)
-          off edge
-              if (lastp not on lastEdge) {
-                  check for empty contact and add exit/enter if necessary
-              }
-          on empty segment
-              if (nextEdge == lastEdge) {
-                  if (lastp on lastEdge) {
-                     remove lastp from lastEdge;
-                  }
-                  else {
-                     add lastp to lastEdge;
-                  }
-              }
-              else { //nextEdge != lastEdge
-                  
-              }
-              effectiveFace = segment.opFace
-          on full segment
-              nothing
-
-      Off edge (effectiveFace == face)
-          on edge
-
-      On empty segment (effectiveFace == segment.opFace)
-          off edge
-              effectiveFace = face
-          on empty segment
-              effectiveFace = segment.opFace
-          on full segment
-              effectiveFace = face
-
-      On full segment (effectiveFace == face)
-          off edge
-              nothing
-          on empty segment
-              effectiveFace = segment.opFace
-          on full segment
-              nothing
-   */
-   void markEmptySegMip (
-      IntersectionPoint mip, HalfEdge edge, boolean clockwise) {
-
-      Face face = edge.getFace();
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (mesh == myMesh0 ? 0 : 1);
-
-      EdgeInfo einfo = getEdgeInfo (edge.getPrimary());
-      if (mip.edge.getHead().getMesh() != mesh) {
-         boolean tailToHead = (edge == einfo.myEdge);
-         if (clockwise) {
-            tailToHead = !clockwise;
-         }
-         EdgeInfo.PointData xdata = null;
-         double s = einfo.project(mip);
-         double slo = 0;
-         double shi = einfo.myUlen;
-         int idx;
-         if (tailToHead) {
-            for (idx=0; idx<einfo.numXips(); idx++) {
-               shi = einfo.getXipData(idx).s;
-               if (shi-myPositionTol >= s) {
-                  break;
-               }
-               slo = shi;
-            }
-            if (idx==einfo.numXips()) {
-               shi = einfo.myUlen;
-            }
-         }
-         else {
-            for (idx=einfo.numXips()-1; idx>=0; idx--) {
-               slo = einfo.getXipData(idx).s;
-               if (slo+myPositionTol <= s) {
-                  break;
-               }
-               shi = slo;
-            }
-            if (idx == -1) {
-               slo = 0;
-            }
-            idx++;
-         }
-         if (slo+myPositionTol < s && shi-myPositionTol > s) {
-            mip.setEmptyMark (meshNum, IntersectionPoint.EMPTY_PROJECTED);
-            if (useEmptySegmentProjection) {
-               einfo.addXip (idx, mip, s);
-            }
-         }
-      }
-   }
-
-   void markEmptySegBegin (
-      IntersectionPoint mip, HalfEdge edge, boolean clockwise) {
-
-      Face face = edge.getFace();
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (mesh == myMesh0 ? 0 : 1);
-      int mark = IntersectionPoint.EMPTY_BEGIN;
-
-      EdgeInfo einfo = getEdgeInfo (edge.getPrimary());
-      if (mip.edge.getHead().getMesh() != mesh) {
-         boolean tailToHead = (edge == einfo.myEdge);
-         if (!clockwise) {
-            tailToHead = !tailToHead;
-         }
-         EdgeInfo.PointData xdata = null;
-         double s = einfo.project(mip);
-         int idx;
-         if (tailToHead) {
-            double si = 0;
-            for (idx=0; idx<einfo.numXips(); idx++) {
-               double sx = einfo.getXipData(idx).s;
-               if (sx-myPositionTol >= s) {
-                  break;
-               }
-               si = sx;
-            }
-            if (s > si+myPositionTol) {
-               mark |= IntersectionPoint.EMPTY_PROJECTED;
-            }
-         }
-         else {
-            double si = einfo.myUlen;
-            for (idx=einfo.numXips()-1; idx>=0; idx--) {
-               double sx = einfo.getXipData(idx).s;
-               if (sx+myPositionTol <= s) {
-                  break;
-               }
-               si = sx;
-            }
-            idx++;
-            if (s < si-myPositionTol) {
-               mark |= IntersectionPoint.EMPTY_PROJECTED;
-            }
-         }
-         if (useEmptySegmentProjection) {
-            einfo.addXip (idx, mip, s);
-         }
-         mip.setNearEdge (meshNum, edge);
-      }
-      if (useEmptySegmentProjection) {
-         mip.setEmptyMark (meshNum, mark);
-      }
-   }
-
-   void markEmptySegEnd (
-      IntersectionPoint mip, HalfEdge edge, boolean clockwise) {
-
-      Face face = edge.getFace();
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (mesh == myMesh0 ? 0 : 1);
-      int mark = IntersectionPoint.EMPTY_END;
-
-      EdgeInfo einfo = getEdgeInfo (edge.getPrimary());
-      if (mip.edge.getHead().getMesh() != mesh) {
-         boolean tailToHead = (edge == einfo.myEdge);
-         if (!clockwise) {
-            tailToHead = !tailToHead;
-         }
-         EdgeInfo.PointData xdata = null;
-         double s = einfo.project(mip);
-         int idx;
-         if (!tailToHead) {
-            double si = 0;
-            for (idx=0; idx<einfo.numXips(); idx++) {
-               double sx = einfo.getXipData(idx).s;
-               if (sx-myPositionTol >= s) {
-                  break;
-               }
-               si = sx;
-            }
-            if (s > si+myPositionTol) {
-               mark |= IntersectionPoint.EMPTY_PROJECTED;
-            }
-         }
-         else {
-            double si = einfo.myUlen;
-            for (idx=einfo.numXips()-1; idx>=0; idx--) {
-               double sx = einfo.getXipData(idx).s;
-               if (sx+myPositionTol <= s) {
-                  break;
-               }
-               si = sx;
-            }
-            idx++;
-            if (s < si-myPositionTol) {
-               mark |= IntersectionPoint.EMPTY_PROJECTED;
-            }
-         }
-         if (useEmptySegmentProjection) {
-            einfo.addXip (idx, mip, s);
-         }
-         mip.setNearEdge (meshNum, edge);
-      }
-      if (useEmptySegmentProjection) {
-         mip.setEmptyMark (meshNum, mark);
-      }
-   }
-
-   private void findEmptySegments (
-      PenetrationRegion region, PolygonalMesh mesh, RegionType type) {
- 
-      FaceCalculator[] faceCalcs;
-      boolean clockwise;
-      int meshNum;
-
-      boolean debug = false;
-
-      if (mesh == myMesh0) {
-         faceCalcs = myFaceCalcs0;
-         clockwise = (type == RegionType.OUTSIDE);
-         meshNum = 0;
-      }
-      else {
-         faceCalcs = myFaceCalcs1;
-         clockwise = (type == RegionType.INSIDE);
-         meshNum = 1;
-      }
-      if (debug) {
-         System.out.println ("mesh=" + mesh + " meshNum=" + meshNum);
-      }
-
-      for (IntersectionContour c : region.myContours) {
-         if (debug) {
-            System.out.println (
-               "contour " + getContourIndex(c) + " size=" + c.size() + 
-               " containingFace="+
-               (c.containingFace!=null ? c.containingFace.getIndex() : "null"));
-         }
-         IntersectionPoint mip0;
-
-         //debug = (getContourIndex(c)==2 && meshNum == 1);
-
-         int numSegs;
-         if (c.isClosed()) {
-            mip0 = c.firstFaceEntryPoint (mesh, null);
-            if (mip0 == null) {
-               mip0 = backupToNonCoincident(c.get(0));
-               // XXX HACK: if containingFace != null, then we add an
-               // additional loop interation to process the final segment
-               numSegs = c.size()+1;
-            }
-            else {
-               numSegs = c.size();
-            }
-         }
-         else {
-            mip0 = c.get(0);
-            numSegs = c.size()-1;
-         }
-
-         Face face = c.findSegmentFace (mip0, mesh);
-         Face effectiveFace = face;
-         FaceCalculator fcalc = faceCalcs[face.getIndex()];
-         fcalc.initializeForEdgeCalcs (clockwise, false);
-
-         HalfEdge lastEdge = null;
-         if (c.containingFace == null) {
-            lastEdge = getPointEdge (mip0, face);
-         }
-         else {
-            lastEdge = fcalc.findNearEdge (mip0);
-         }
-         IntersectionPoint prevp = null;
-         IntersectionPoint lastp = mip0;
-         IntersectionPoint mip = mip0;
-
-         boolean marked = false;         
-         for (int i=0; i<numSegs; i++) {
-            mip = mip.next();
-
-            Face segFace = c.findSegmentFace (mip, mesh);
-            
-            if (debug) {
-               System.out.println (
-                  "mip=" + mip.contourIndex +
-                  " face=" + segFace.getIndex() +
-                  " " + mip.toString ("%8.3f") +
-                  " lastEdge=" + (lastEdge!=null ? lastEdge.vertexStr():"null"));
-            }
-            if (segFace == face && mip.myVertex == lastp.myVertex) {
-               continue;
-            }
-            if (mip.myVertex != lastp.myVertex) {
-               if (lastEdge == null) {
-                  // Off edge
-                  lastEdge = fcalc.findNearEdge (mip);
-               }
-               else {
-                  HalfEdge nextEdge;
-                  if (fcalc.onEdge (mip, lastEdge)) {
-                     nextEdge = lastEdge;
-                  }
-                  else {
-                     nextEdge = fcalc.findNearEdge (mip);
-                  }
-                  if (debug) {
-                     System.out.println (
-                        "nextEdge="+(nextEdge!=null ? nextEdge.vertexStr():"null"));
-                  }
-                  
-                  boolean emptySegment = false;
-                  if (nextEdge != null && fcalc.onEdge (lastp, nextEdge)) {
-                     Vector3d d10 = new Vector3d();
-                     d10.sub (mip, lastp);
-                     emptySegment = fcalc.dotEdge (d10, nextEdge) < 0;
-                     if (clockwise) {
-                        emptySegment = !emptySegment;
-                     }
-                  }
-                  if (nextEdge != null && emptySegment) {
-                     Face nextFace = nextEdge.getOppositeFace();
-                     if (effectiveFace != nextFace) {
-                        if (effectiveFace == face &&
-                            // XXX HACK: if containingFace != null, then we add
-                            // an additional loop interation to process the
-                            // final segment, but then means we can ENTER on
-                            // the last iteration or we'll get redundant ENTERs
-                            (c.containingFace==null || i<numSegs-1)) {
-                           if (debug) {
-                              System.out.println (
-                                 "ENTERING face " + nextFace.getIndex() +
-                                 " edge=" + nextEdge.vertexStr() +
-                                 " lastp=" + lastp.contourIndex +
-                                 " mip=" + mip.contourIndex);
-                              System.out.println ("mip=" + mip.toString("%8.3f"));
-                              System.out.println ("lst=" + lastp.toString("%8.3f"));
-                           }
-                           markEmptySegBegin (lastp, nextEdge, clockwise);
-                           marked = true;
-                        }
-                        else {
-                           // corner point; leaving effectiveFace and entering
-                           // next face; no need to do anything
-                           // System.out.println (
-                           //   "CORNER between " + effectiveFace.getIndex() +
-                           //   " and " + nextFace.getIndex());
-                           //   
-                           // XXX do we want to add point anyway?
-                        }
-                        effectiveFace = nextFace;
-                     }
-                     else {
-                        // continuing empty segment on nextFace
-                        if (debug) {
-                           System.out.println (
-                              "CONTINUING face " + effectiveFace.getIndex());
-                        }
-                        markEmptySegMip (lastp, nextEdge, clockwise);
-                     }
-                  }
-                  else {
-                     if (effectiveFace != face) {
-                        if (debug) {
-                           System.out.println (
-                              "LEAVING2 face " + effectiveFace.getIndex());
-                        }
-                        markEmptySegEnd (lastp, lastEdge, clockwise);
-                        effectiveFace = face;
-                     }
-                     else {
-                        // XXX test here for empty enter/exit
-                     }
-                  }
-                  lastEdge = nextEdge;
-               }
-            }
-            if (segFace != face && segFace != null) {
-               // exiting face; entering segFace
-               face = segFace;
-               effectiveFace = face;
-               fcalc = faceCalcs[face.getIndex()];
-               fcalc.initializeForEdgeCalcs (clockwise, false);
-               lastEdge = getPointEdge (mip, face);
-            }
-            prevp = lastp;
-            lastp = mip;
-         }
-         if (c.containingFace != null && c.containingFace.getMesh() == mesh) {
-            c.emptySegmentsMarked = marked;
-         }
-      }
-   }
 
    private class VertexDistancePair {
       Vertex3d myVtx;
@@ -1262,301 +1005,6 @@ public class SurfaceMeshIntersector {
       }
    }
 
-   private boolean vertexIsCoincident (
-      Vertex3d vtx, IntersectionPoint mip,
-      Point3d wpnt, VertexDistancePair nearest) {
-
-      vtx.getWorldPoint (wpnt);
-      double dist = wpnt.distance (mip);
-      if (dist <= myPositionTol) {
-         if (dist < nearest.myDist) {
-            nearest.myVtx = vtx;
-            nearest.myDist = dist;
-         }
-         return true;
-      }
-      else {
-         return false;
-      }
-   }
-
-   private void addVertexToMap (
-      Vertex3d vtx, Vertex3d newVtx, HashMap<Vertex3d,Vertex3d> map) {
-
-      map.put (vtx, newVtx);
-   }
-
-   Vertex3d createNewVertex (
-      IntersectionPoint mip,
-      HashMap<Vertex3d,Vertex3d> map, BooleanHolder isCoincident) {
-
-      Vertex3d newVtx = null;
-
-      Vertex3d headVtx = null;
-      Vertex3d tailVtx = null;
-      Vertex3d face0Vtx = null;
-      Vertex3d face1Vtx = null;
-      Vertex3d face2Vtx = null;
-
-      VertexDistancePair nearest =
-         new VertexDistancePair(null, Double.POSITIVE_INFINITY);
-      Point3d wpnt = new Point3d();
-      Vertex3d vtx;
-
-      // check the edge first
-      vtx = mip.edge.getHead();
-      if (vertexIsCoincident(vtx, mip, wpnt, nearest)) {
-         headVtx = vtx;
-      }
-      vtx = mip.edge.getTail();
-      if (vertexIsCoincident (vtx, mip, wpnt, nearest)) {
-         tailVtx = vtx;
-      }
-
-      HalfEdge he0 = mip.face.firstHalfEdge();
-      vtx = he0.getHead();
-      if (vertexIsCoincident (vtx, mip, wpnt, nearest)) {
-         face0Vtx = vtx;
-      }
-      vtx = he0.getNext().getHead();
-      if (vertexIsCoincident (vtx, mip, wpnt, nearest)) {
-         face1Vtx = vtx;
-      }
-      vtx = he0.getTail();
-      if (vertexIsCoincident (vtx, mip, wpnt, nearest)) {
-         face2Vtx = vtx;
-      }
-
-      if (nearest.myVtx != null) {
-         if ((newVtx = map.get (nearest.myVtx)) == null) {
-            nearest.myVtx.getWorldPoint (wpnt);
-            newVtx = new Vertex3d (new Point3d(wpnt));
-         }
-         if (headVtx != null) {
-            addVertexToMap (headVtx, newVtx, map);
-         }
-         if (tailVtx != null) {
-            addVertexToMap (tailVtx, newVtx, map);
-         }
-         if (face0Vtx != null) {
-            addVertexToMap (face0Vtx, newVtx, map);
-         }
-         if (face1Vtx != null) {
-            addVertexToMap (face1Vtx, newVtx, map);
-         }
-         if (face2Vtx != null) {
-            addVertexToMap (face2Vtx, newVtx, map);
-         }
-         isCoincident.value = true;
-      }
-      else {
-         newVtx = new Vertex3d (new Point3d(mip));
-         isCoincident.value = false;
-      }
-      return newVtx;
-   }
-
-   private void mapCoincidentVertices (
-      IntersectionPoint mip, Vertex3d newVtx, HashMap<Vertex3d,Vertex3d> map) {
-
-      Vertex3d vtx;
-      Point3d wpnt = new Point3d();
-
-      // check the edge first
-      vtx = mip.edge.getHead();
-      vtx.getWorldPoint (wpnt);
-      if (wpnt.distance (mip) <= myPositionTol) {
-         addVertexToMap (vtx, newVtx, map);
-      }
-      vtx = mip.edge.getTail();
-      vtx.getWorldPoint (wpnt);
-      if (wpnt.distance (mip) <= myPositionTol) {
-         addVertexToMap (vtx, newVtx, map);
-      }
-
-      // then check the face
-      HalfEdge he0 = mip.face.firstHalfEdge();
-      HalfEdge he = he0;
-      do {
-         vtx = he.getHead();
-         vtx.getWorldPoint (wpnt);
-         if (wpnt.distance (mip) <= myPositionTol) {
-            addVertexToMap (vtx, newVtx, map);
-         }
-         he = he.getNext();
-      }
-      while (he != he0);
-   }
-
-   private HashMap<Vertex3d,Vertex3d> createCSGVertices (
-      ContactInfo cinfo, ArrayList<Vertex3d> contourVtxs) {
-
-      HashMap<Vertex3d,Vertex3d> vertexMap =
-         createContourVertices (cinfo.myContours, contourVtxs);
-      for (int meshNum=0; meshNum<2; meshNum++) {
-         for (PenetrationRegion r : cinfo.getRegions(meshNum)) {
-            findEmptySegments (
-               r, getMesh(meshNum), cinfo.getRegionsType(meshNum));
-            for (Vertex3d vtx : r.myVertices) {
-               if (vertexMap.get (vtx) == null) {
-                  //System.out.println ("adding inside vertex");
-                  vertexMap.put (
-                     vtx, new Vertex3d(new Point3d(vtx.getWorldPoint())));
-               }
-            }
-         }
-      }
-      return vertexMap;
-   }
-
-   private void addCSGVerticesForMesh (
-      HashMap<Vertex3d,Vertex3d> vertexMap, int meshNum, ContactInfo cinfo) {
-
-      for (PenetrationRegion r : cinfo.getRegions(meshNum)) {
-         findEmptySegments (
-            r, getMesh(meshNum), cinfo.getRegionsType(meshNum));
-         for (Vertex3d vtx : r.myVertices) {
-            if (vertexMap.get (vtx) == null) {
-               //System.out.println ("adding inside vertex");
-               vertexMap.put (
-                  vtx, new Vertex3d(new Point3d(vtx.getWorldPoint())));
-            }
-         }
-      }
-   }
-
-   /**
-    * Starting with an intersection point mip, back up until we find a point
-    * whose preceeding point is *not* coincident, or is null
-    */
-   IntersectionPoint backupToNonCoincident (IntersectionPoint mip) {
-      IntersectionPoint mip0 = mip;
-      IntersectionPoint prev = mip.prev();
-      if (prev != null && prev.distance (mip0) <= myPositionTol) {
-         do {
-            mip = prev;
-            prev = mip.prev();
-            if (prev == null || prev.distance(mip0) > myPositionTol) {
-               return mip;
-            }
-         }
-         while (mip != mip0);
-      }
-      return mip0;
-   }
-
-   /**
-    * Creates mesh vertices corresponding to each contour intersection point in
-    * a ContactInfo structure. These vertices can then be used in the formation
-    * of a CSG mesh associated with the intersection. The vertex associated
-    * with each intersection point is stored in the point's
-    * <code>myVertex</code> field. A single common vertex is created for points
-    * which are very close together. Also, for points which are very close to
-    * an original vertex on one of the intersecting meshes, the newly created
-    * vertex is projected onto the original vertex and an association from the
-    * original to the new vertex is recorded in a vertex-vertex
-    * <code>HashMap</code> which is returned by this method. Other new vertices
-    * which are not associated with original vertices are stored in the
-    * argument <code>contourVtxs</code>.
-    */
-   private HashMap<Vertex3d,Vertex3d> createContourVertices (
-      ArrayList<IntersectionContour> contours, ArrayList<Vertex3d> contourVtxs) {
-      
-      // Create vertices for each contour ...
-
-      boolean debug = false;
-
-      LinkedHashMap<Vertex3d,Vertex3d> vertexMap =
-         new LinkedHashMap<Vertex3d,Vertex3d>();
-      for (IntersectionContour c : contours) {
-
-         IntersectionPoint mip = c.get(0);         
-         if (c.isClosed()) {
-            // If the contour is closed, back up until we find a point whose
-            // preceeding point is *not* coincident. There must be such a
-            // point, because otherwise the contour would consist of a single
-            // set of coincident points and would have been eliminated.
-            mip = backupToNonCoincident(c.get(0));
-            // IntersectionPoint prev = mip.prev();
-            // if (prev.distance (mip0) <= myPositionTol) {
-            //    do {
-            //       mip = prev;
-            //       prev = mip.prev();
-            //    }
-            //    while (prev.distance (mip0) <= myPositionTol && mip != mip0);
-            // }  
-            
-         }
-         
-         // Create a new vertex at the starting intersection point. 
-         BooleanHolder vtxIsCoincident = new BooleanHolder();
-         Vertex3d newVtx = createNewVertex (mip, vertexMap, vtxIsCoincident);
-         if (!vtxIsCoincident.value) {
-            contourVtxs.add (newVtx);
-         }
-         mip.myVertex = newVtx;
-         mip.effectiveFace0 = c.findSegmentFace (mip, myMesh0);
-         mip.effectiveFace1 = c.findSegmentFace (mip, myMesh1);
-         mip.nearEdge0 = null;
-         mip.nearEdge1 = null;
-         mip.clearEmptyMarks();
-         for (int i=1; i<c.size(); i++) {
-            mip = mip.next();
-            
-            // Question: do we want to cluster based on lastp, or newVtx.pnt?
-            if (mip.distance(newVtx.pnt) > myPositionTol) {
-               if (debug) {
-                  System.out.println ("mip "+mip.contourIndex+" new vertex");
-               }
-               newVtx = createNewVertex (mip, vertexMap, vtxIsCoincident);
-               if (!vtxIsCoincident.value) {
-                  contourVtxs.add (newVtx);
-               }
-            }
-            else {
-               if (debug) {
-                  System.out.println ("mip "+mip.contourIndex+" old vertex");
-               }
-               if (vtxIsCoincident.value) {
-                  mapCoincidentVertices (mip, newVtx, vertexMap);
-               }
-            }
-            mip.myVertex = newVtx;
-            mip.effectiveFace0 = c.findSegmentFace (mip, myMesh0);
-            mip.effectiveFace1 = c.findSegmentFace (mip, myMesh1);
-            mip.nearEdge0 = null;
-            mip.nearEdge1 = null;
-            mip.clearEmptyMarks();
-         }
-      }
-      return vertexMap;
-   }
-
-   Vertex3dList createPolyFromContour (IntersectionContour contour) {
-      Vertex3dList poly = new Vertex3dList(/*closed=*/true);
-      Vertex3d curVtx = null;
-      IntersectionPoint mip = contour.get(0);
-      if (contour.isClosed()) {
-         // back up until previous mip has a different vertex
-         IntersectionPoint prev = mip.prev();
-         if (prev.myVertex == mip.myVertex) {
-            IntersectionPoint mip0 = contour.get(0);
-            do {
-               mip = prev;
-               prev = mip.prev();
-            }
-            while (prev.myVertex == mip.myVertex && mip != mip0);
-         }
-      }
-      for (int i=0; i<contour.size(); i++) {
-         if (mip.myVertex != curVtx) {
-            curVtx = mip.myVertex;
-            poly.add (curVtx);
-         }
-         mip = mip.next();
-      }
-      return poly;
-   }
 
    /**
     * Find the polyhedral boundary of the CSG (constructive solid geometry)
@@ -1571,9 +1019,7 @@ public class SurfaceMeshIntersector {
    public PolygonalMesh findIntersection (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
       
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.INSIDE, mesh1, RegionType.INSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.INSIDE, mesh1, RegionType.INSIDE);
    }
 
    /**
@@ -1587,9 +1033,7 @@ public class SurfaceMeshIntersector {
    public PolygonalMesh findUnion (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
       
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.OUTSIDE, mesh1, RegionType.OUTSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.OUTSIDE, mesh1, RegionType.OUTSIDE);
    }
 
    /**
@@ -1608,9 +1052,7 @@ public class SurfaceMeshIntersector {
     public PolygonalMesh findDifference01 (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
       
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.OUTSIDE, mesh1, RegionType.INSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.OUTSIDE, mesh1, RegionType.INSIDE);
    }
 
    /**
@@ -1629,9 +1071,7 @@ public class SurfaceMeshIntersector {
    public PolygonalMesh findDifference10 (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
       
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.INSIDE, mesh1, RegionType.OUTSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.INSIDE, mesh1, RegionType.OUTSIDE);
    }
    
    /**
@@ -1646,9 +1086,7 @@ public class SurfaceMeshIntersector {
     */
    public PolygonalMesh findMesh0Inside (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.INSIDE, mesh1, RegionType.NONE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.INSIDE, mesh1, RegionType.NONE);
    }
 
    /**
@@ -1663,9 +1101,7 @@ public class SurfaceMeshIntersector {
     */
    public PolygonalMesh findMesh0Outside (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.OUTSIDE, mesh1, RegionType.NONE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.OUTSIDE, mesh1, RegionType.NONE);
    }
 
    /**
@@ -1680,9 +1116,7 @@ public class SurfaceMeshIntersector {
     */
    public PolygonalMesh findMesh1Inside (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.NONE, mesh1, RegionType.INSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.NONE, mesh1, RegionType.INSIDE);
    }
 
    /**
@@ -1697,41 +1131,1802 @@ public class SurfaceMeshIntersector {
     */
    public PolygonalMesh findMesh1Outside (
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
-      ContactInfo cinfo = findContoursAndRegions (
-         mesh0, RegionType.NONE, mesh1, RegionType.OUTSIDE);
-      return createCSGMesh (cinfo);
+      return createCSG (mesh0, RegionType.NONE, mesh1, RegionType.OUTSIDE);
    }
 
-  /**
-    * Assuming that the boundaries of <code>mesh0</code> and <code>mesh1</code>
-    * do not intersect, determines is <code>mesh0</code>
-    * is inside <code>mesh1</code>.
-    */
-   private boolean isInside (PolygonalMesh mesh0, PolygonalMesh mesh1) {
-      if (!mesh1.isClosed()) {
-         // can't be "inside" a nonclosed mesh
-         return false;
+
+   // ------------------------------------------------------------------
+   // CSG mesh construction.
+   //
+   // The CSG mesh is built from the contours using exact topology only:
+   //
+   // - each intersection point (mip) becomes exactly one vertex, shared by
+   //   the subdivided faces of both meshes, with no clustering or snapping;
+   // - each face is subdivided combinatorially: its boundary carries the
+   //   mips of its edges (sorted along the edge and shared with the
+   //   neighboring face), contour segments lying in the face act as cuts,
+   //   and the resulting sub-faces are extracted by walking half-edges;
+   // - sub-faces are labeled inside or outside using the contour direction,
+   //   and labels are propagated across uncut edge pieces. Contour-free
+   //   mesh components are labeled using an inside/outside test;
+   // - kept sub-faces are triangulated by an ear clipper that never fails,
+   //   allowing degenerate triangles but avoiding duplicate edges.
+   //
+   // The only geometric decisions are: the nesting of contour loops that
+   // lie entirely within one face, the angular order of cuts at a vertex
+   // in the (degenerate) case where more than the expected number meet
+   // there, and the choice of ears during triangulation. The result is
+   // closed and manifold by construction (assuming closed, manifold inputs),
+   // but may contain zero-length edges and zero-area triangles.
+   // ------------------------------------------------------------------
+
+   public static boolean csgDebug = false;
+   public static boolean myUncrossMips = true;
+   public static boolean csgCancelSheets = true;
+
+   private String csgNodeStr (int gid, CsgBuilder bld) {
+      IntersectionPoint mip = bld.myMips[gid];
+      if (mip == null) {
+         int m = gid < bld.myNumVtxs0 ? 0 : 1;
+         int idx = m == 0 ? gid : gid - bld.myNumVtxs0;
+         return "V"+m+"."+idx;
       }
-      Face face0 = mesh0.getFace(0);
-      // compute a test point just inside of the centroid of face0
-      Point3d pnt = new Point3d();
-      Vector3d nrm = new Vector3d();
-      face0.computeWorldCentroid(pnt);
-      face0.getWorldNormal(nrm);
-      pnt.scaledAdd (-myPositionTol, nrm);
-      return BVFeatureQuery.isInsideOrientedMesh (mesh1, pnt);
+      else {
+         return "C"+getContourIndex(mip.contour)+"."+mip.contourIndex+
+            (mip.isCoincident() ? "c" : "");
+      }
    }
 
    /**
-    * Computes the boundary mesh formed by the union of the penetration
-    * regions associated with two meshes. The meshes, intersection
-    * contours, and penetration regions are described in the supplied 
-    * {@link ContactInfo} object. These meshes and contours must also
-    * correspond to those associated with the most recent intersection
-    * contours computed by this intersector.
-    * 
-    * <p>Whether or not the penetration regions for each mesh are 
-    * "inside" or "outside" the opposite mesh determines the type
+    * Debug: finds and prints a cycle in the region adjacency graph with odd
+    * parity (i.e., crossing cuts an odd number of times).
+    */
+   private void printOddCycle (
+      ArrayList<CsgRegion> regions, CsgBuilder bld) {
+      HashMap<CsgRegion,Integer> color = new HashMap<>();
+      HashMap<CsgRegion,CsgRegion> parent = new HashMap<>();
+      HashMap<CsgRegion,Integer> ptype = new HashMap<>();
+      for (CsgRegion r0 : regions) {
+         if (color.containsKey (r0)) {
+            continue;
+         }
+         ArrayDeque<CsgRegion> queue = new ArrayDeque<>();
+         color.put (r0, 0);
+         queue.add (r0);
+         while (!queue.isEmpty()) {
+            CsgRegion r = queue.poll();
+            for (int k=0; k<r.adj.size(); k++) {
+               CsgRegion a = r.adj.get(k);
+               int c = color.get(r) ^ (r.adjFlip(k) ? 1 : 0);
+               if (!color.containsKey (a)) {
+                  color.put (a, c);
+                  parent.put (a, r);
+                  ptype.put (a, r.adjType(k));
+                  queue.add (a);
+               }
+               else if (color.get(a) != c) {
+                  System.out.println ("ODD CYCLE via type "+r.adjType(k));
+                  ArrayList<CsgRegion> pr = new ArrayList<>();
+                  for (CsgRegion q=r; q!=null; q=parent.get(q)) pr.add (q);
+                  ArrayList<CsgRegion> pa = new ArrayList<>();
+                  for (CsgRegion q=a; q!=null; q=parent.get(q)) pa.add (q);
+                  // trim common tail
+                  while (pr.size() > 1 && pa.size() > 1 &&
+                         pr.get(pr.size()-2) == pa.get(pa.size()-2)) {
+                     pr.remove (pr.size()-1);
+                     pa.remove (pa.size()-1);
+                  }
+                  for (CsgRegion q : pr) {
+                     System.out.println (
+                        "  "+(parent.get(q)!=null && q!=pr.get(pr.size()-1) ? 
+                              "t"+ptype.get(q) : "  ")+" "+regionStr(q,bld));
+                  }
+                  System.out.println ("  ----");
+                  for (CsgRegion q : pa) {
+                     System.out.println (
+                        "  "+(parent.get(q)!=null && q!=pa.get(pa.size()-1) ? 
+                              "t"+ptype.get(q) : "  ")+" "+regionStr(q,bld));
+                  }
+                  return;
+               }
+            }
+         }
+      }
+   }
+
+   private String regionStr (CsgRegion r, CsgBuilder bld) {
+      StringBuilder sb = new StringBuilder();
+      sb.append ("m"+r.meshNum+" f"+r.face.getIndex()+" [");
+      if (r.outer != null) {
+         for (int id : r.outer) {
+            sb.append (" "+csgNodeStr(id,bld));
+         }
+      }
+      sb.append (" ]");
+      return sb.toString();
+   }
+
+   private void printCsgRegion (
+      String msg, CsgRegion r, FaceGraph graph, ArrayList<Integer> darts,
+      CsgBuilder bld) {
+      System.out.println (
+         msg+" mesh"+r.meshNum+" face "+r.face.getIndex()+
+         " in="+r.seedIn+" out="+r.seedOut);
+      for (int d : darts) {
+         int t = graph.nodeId(graph.tail(d));
+         int h = graph.nodeId(graph.head(d));
+         String type = graph.isBoundaryDart(d) ? "B" : (d%2==0 ? "F" : "R");
+         System.out.println (
+            "  "+type+" "+csgNodeStr(t,bld)+" -> "+csgNodeStr(h,bld)+
+            "  "+bld.myPos[t].toString("%12.8f"));
+      }
+   }
+
+   // diagnostic counts for the most recent call to createCSGMesh
+   public int csgNullSegmentFaces;  // contour segments with no face
+   public int csgMissingMips;       // edge mips not on any contour
+   public int csgLabelConflicts;    // inconsistent region labels
+   public int csgMixedSeeds;        // regions with conflicting seeds
+   public int csgMipSwaps;          // swaps made to uncross chords
+   public int csgReconRemainingBad; // bad triangles left after recondition
+   public int csgSheetClusters;     // sheet clusters removed
+   public int csgChordCrossings;    // crossing chords within a face
+   public int csgBadBoundaryDegree; // boundary mips without exactly 1 cut
+   public int csgBadInteriorDegree; // interior mips without exactly 2 cuts
+   public int csgSeedConflicts;     // seed constraints that conflict
+   public int csgFlippedContours;   // contours whose orientation flipped
+   public int[] csgAdjConflicts = new int[3]; // piece, cut, loop conflicts
+   public int csgUnseededComponents;// components needing isInside()
+   public int csgComplexFloating;   // non-simple floating components
+   public int csgEarFallbacks;      // ears clipped that were not valid
+   public int csgDuplicateEdges;    // ears/bridges creating duplicate edges
+   public int csgWeldFallbacks;     // short-edge welds rejected
+
+   // engine used for CSG meshes: "new" (winding levels; see CSGBuilder), the
+   // default, or "old" (contours and region labels), from system property
+   // csg.engine
+   static boolean csgUseNewEngine =
+      !System.getProperty ("csg.engine", "new").equals ("old");
+
+   // if true, the new engine performs extra invariant checks, from system
+   // property csg.check
+   public static boolean csgCheck =
+      !System.getProperty ("csg.check", "false").equals ("false");
+
+   // new engine used for the most recent CSG mesh, if any
+   CSGBuilder myLastCSG;
+
+   /**
+    * Number of exact predicate evaluations whose unperturbed value was
+    * zero (so that the perturbation decided them) in the most recent CSG
+    * mesh computed by the new engine, or 0 if there is none.
+    */
+   int csgNumDegenerate() {
+      return myLastCSG != null ? myLastCSG.myPreds.numDegenerate : 0;
+   }
+
+   /**
+    * Queries whether CSG meshes are computed by the new engine, based on
+    * winding levels, or by the old engine, based on contours and region
+    * labels. The new engine is the default; the old one can be selected
+    * by setting the system property {@code csg.engine} to {@code old}, or
+    * by calling {@link #setUseNewCSGEngine setUseNewCSGEngine(false)}.
+    *
+    * @return {@code true} if the new engine is used
+    */
+   public static boolean getUseNewCSGEngine() {
+      return csgUseNewEngine;
+   }
+
+   /**
+    * Sets whether CSG meshes are computed by the new engine. See {@link
+    * #getUseNewCSGEngine}.
+    *
+    * @param enable if {@code true}, use the new engine
+    */
+   public static void setUseNewCSGEngine (boolean enable) {
+      csgUseNewEngine = enable;
+   }
+
+   private void clearCSGCounts() {
+      myLastCSG = null;
+      csgNullSegmentFaces = 0;
+      csgMissingMips = 0;
+      csgLabelConflicts = 0;
+      csgMixedSeeds = 0;
+      csgMipSwaps = 0;
+      csgReconRemainingBad = 0;
+      csgSheetClusters = 0;
+      csgChordCrossings = 0;
+      csgBadBoundaryDegree = 0;
+      csgBadInteriorDegree = 0;
+      csgSeedConflicts = 0;
+      csgFlippedContours = 0;
+      csgAdjConflicts = new int[3];
+      csgUnseededComponents = 0;
+      csgComplexFloating = 0;
+      csgEarFallbacks = 0;
+      csgDuplicateEdges = 0;
+      csgWeldFallbacks = 0;
+   }
+
+   public String csgCountsString() {
+      if (myLastCSG != null) {
+         return myLastCSG.countsString();
+      }
+      return
+         "nullSegFaces=" + csgNullSegmentFaces +
+         " missingMips=" + csgMissingMips +
+         " labelConflicts=" + csgLabelConflicts +
+         " (mixed=" + csgMixedSeeds + " piece=" + csgAdjConflicts[0] +
+         " cut=" + csgAdjConflicts[1] + " loop=" + csgAdjConflicts[2] + 
+         " seed=" + csgSeedConflicts + ")" +
+         " flipped=" + csgFlippedContours +
+         " crossings=" + csgChordCrossings + " swaps=" + csgMipSwaps +
+         " badDegree=" + csgBadBoundaryDegree + "/" + csgBadInteriorDegree +
+         " unseeded=" + csgUnseededComponents +
+         " complexFloating=" + csgComplexFloating +
+         " earFallbacks=" + csgEarFallbacks +
+         " dupEdges=" + csgDuplicateEdges +
+         " weldFallbacks=" + csgWeldFallbacks +
+         " reconBad=" + csgReconRemainingBad +
+         " sheets=" + csgSheetClusters;
+   }
+
+   private PolygonalMesh createCSG (
+      PolygonalMesh mesh0, RegionType regions0,
+      PolygonalMesh mesh1, RegionType regions1) {
+      return createCSGX (mesh0, regions0, mesh1, regions1);
+   }
+
+   private PolygonalMesh createCSGX (
+      PolygonalMesh mesh0, RegionType regions0,
+      PolygonalMesh mesh1, RegionType regions1) {
+      if (csgUseNewEngine) {
+         setCSGMeshes (mesh0, mesh1);
+         return createCSGMeshNew (regions0, regions1);
+      }
+      myTreeType = myCSGBVTreeType;
+      try {
+         findContours (mesh0, mesh1);
+      }
+      finally {
+         myTreeType = BVTree.Type.DEFAULT;
+      }
+      return createCSGMesh (regions0, regions1);
+   }
+
+
+   /**
+    * A region (sub-face) of a face, bounded by an outer cycle and possibly
+    * containing holes formed by contour loops lying entirely within the
+    * face.
+    */
+   private class CsgRegion {
+      int meshNum;
+      Face face;
+      int[] outer;      // outer cycle of global vertex ids (CCW)
+      ArrayList<int[]> fixedHoles;      // holes with known direction
+      ArrayList<CsgLoop> loopHoles;    // floating loops forming holes
+      CsgLoop innerOf; // non-null if region is the inside of a loop
+      // for a patch of connected uncut faces: the faces, in which case
+      // outer is null
+      ArrayList<Face> patchFaces;
+      boolean hasCuts;  // true if region is bounded by at least one cut
+      int seedIn;       // number of cut darts indicating inside
+      int seedOut;      // number of cut darts indicating outside
+      int label = -1;   // 1 = inside other mesh, 0 = outside
+      int ufIdx;        // index used for label solving
+      ArrayList<CsgRegion> adj = new ArrayList<>(4);
+      // for each adjacency: 2*type + (flip ? 1 : 0), where type is 0 for
+      // piece, 1 for cut, 2 for loop
+      int[] adjCodes = new int[4];
+
+      boolean adjFlip (int k) {
+         return (adjCodes[k] & 1) != 0;
+      }
+
+      int adjType (int k) {
+         return adjCodes[k] >> 1;
+      }
+
+      private void addAdjCode (int code) {
+         int n = adj.size()-1; // adj entry already added
+         if (n == adjCodes.length) {
+            adjCodes = Arrays.copyOf (adjCodes, 2*n);
+         }
+         adjCodes[n] = code;
+      }
+
+      CsgRegion (int meshNum, Face face) {
+         this.meshNum = meshNum;
+         this.face = face;
+      }
+
+      void addAdjacent (CsgRegion r, boolean flip, int type) {
+         int code = 2*type + (flip ? 1 : 0);
+         adj.add (r);
+         addAdjCode (code);
+         r.adj.add (this);
+         r.addAdjCode (code);
+      }
+
+      void addLoopHole (CsgLoop loop) {
+         if (loopHoles == null) {
+            loopHoles = new ArrayList<>();
+         }
+         loopHoles.add (loop);
+      }
+
+      void addFixedHole (int[] hole) {
+         if (fixedHoles == null) {
+            fixedHoles = new ArrayList<>();
+         }
+         fixedHoles.add (hole);
+      }
+
+      int seed() {
+         if (seedIn > seedOut) {
+            return 1;
+         }
+         else if (seedOut > seedIn) {
+            return 0;
+         }
+         else {
+            return -1;
+         }
+      }
+   }
+
+   /**
+    * A contour loop lying entirely within a single face. Its direction
+    * relative to the face is determined after labeling.
+    */
+   private class CsgLoop {
+      int[] fwd;          // vertex ids in contour order
+      int contourIdx;     // contour forming the loop
+      CsgRegion inner;   // region inside the loop
+      CsgRegion parent;  // region containing the loop
+      int[] innerCycle;   // cycle used for the inner region's boundary
+      int[] holeCycle;    // cycle used for the parent region's hole
+   }
+
+   /**
+    * Per-mesh/global state used while building a CSG mesh.
+    */
+   private class CsgBuilder {
+
+      int myNumVtxs0;
+      int myNumVtxs1;
+      Point3d[] myPos;   // positions of all vertices, indexed by global id
+      IdentityHashMap<IntersectionPoint,Integer> myMipIds =
+         new IdentityHashMap<>();
+      IntersectionPoint[] myMips; // mips indexed by global id
+      ArrayList<CsgRegion> myRegions = new ArrayList<>();
+      // cuts for each face, as {tailId, headId} pairs in contour order
+      HashMap<Face,ArrayList<int[]>> myFaceCuts = new HashMap<>();
+      // undirected edges present in the output mesh
+      LongHashSet myEdgeSet; // allocated when kept regions are known
+      // seed constraints: label(region) XOR flip(contour) = parity
+      ArrayList<CsgRegion> mySeedRegions = new ArrayList<>();
+      ArrayList<int[]> mySeeds = new ArrayList<>(); // {contourIdx, parity}
+
+      void addSeed (CsgRegion r, int ci, int parity) {
+         mySeedRegions.add (r);
+         mySeeds.add (new int[] { ci, parity });
+      }
+
+      CsgBuilder (ArrayList<IntersectionContour> contours) {
+         myNumVtxs0 = myMesh0.numVertices();
+         myNumVtxs1 = myMesh1.numVertices();
+         int nmips = 0;
+         for (IntersectionContour c : contours) {
+            nmips += c.size();
+         }
+         myPos = new Point3d[myNumVtxs0+myNumVtxs1+nmips];
+         myMips = new IntersectionPoint[myPos.length];
+         int id = 0;
+         for (int i=0; i<myNumVtxs0; i++) {
+            myPos[id++] = new Point3d(myMesh0.getVertex(i).getWorldPoint());
+         }
+         for (int i=0; i<myNumVtxs1; i++) {
+            myPos[id++] = new Point3d(myMesh1.getVertex(i).getWorldPoint());
+         }
+         for (IntersectionContour c : contours) {
+            for (IntersectionPoint mip : c) {
+               myMipIds.put (mip, id);
+               myMips[id] = mip;
+               myPos[id++] = new Point3d(mip);
+            }
+         }
+      }
+
+      int vertexId (Vertex3d vtx, int meshNum) {
+         return meshNum == 0 ? vtx.getIndex() : myNumVtxs0 + vtx.getIndex();
+      }
+
+      // contours ignored for the mesh currently being subdivided
+      Set<IntersectionContour> mySkipped =
+         Collections.newSetFromMap (new IdentityHashMap<>());
+
+      int mipId (IntersectionPoint mip) {
+         if (mySkipped.contains (mip.contour)) {
+            return -1;
+         }
+         Integer id = myMipIds.get (mip);
+         return id != null ? id : -1;
+      }
+
+      boolean isSkipped (IntersectionPoint mip) {
+         return mySkipped.contains (mip.contour);
+      }
+
+      /**
+       * Finds the cuts for each face of {@code mesh}. As with the original
+       * CSG method, contours that do not divide {@code mesh} (open contours
+       * not ending on open edges of {@code mesh} at both ends) are ignored
+       * for that mesh.
+       */
+      void findFaceCuts (
+         ArrayList<IntersectionContour> contours, PolygonalMesh mesh) {
+         myFaceCuts.clear();
+         mySkipped.clear();
+         for (IntersectionContour c : contours) {
+            if (!c.dividesMesh (mesh)) {
+               mySkipped.add (c);
+            }
+         }
+         for (int ci=0; ci<contours.size(); ci++) {
+            IntersectionContour c = contours.get(ci);
+            if (mySkipped.contains (c)) {
+               continue;
+            }
+            int nsegs = c.isClosed() ? c.size() : c.size()-1;
+            for (int k=0; k<nsegs; k++) {
+               IntersectionPoint pa = c.get(k);
+               IntersectionPoint pb = c.getWrapped(k+1);
+               Face face = c.findSegmentFace (pa, pb, mesh);
+               if (face == null) {
+                  csgNullSegmentFaces++;
+                  continue;
+               }
+               ArrayList<int[]> cuts = myFaceCuts.get (face);
+               if (cuts == null) {
+                  cuts = new ArrayList<>();
+                  myFaceCuts.put (face, cuts);
+               }
+               cuts.add (new int[] { mipId(pa), mipId(pb), ci });
+            }
+         }
+      }
+   }
+
+   private static long edgeKeyUndirected (int i0, int i1) {
+      return Polygon3dTriangulator.edgeKey (i0, i1);
+   }
+
+   // odd constant used to scramble long dart keys, so that Long hash codes
+   // spread well
+   private static final long KEY_SCRAMBLE = 0x9E3779B97F4A7C15L;
+
+   private static long dartKey (int tail, int head) {
+      return ((((long)tail) << 32) | (head & 0xffffffffL))*KEY_SCRAMBLE;
+   }
+
+   private static int findRoot (int[] parent, int i) {
+      while (parent[i] != i) {
+         parent[i] = parent[parent[i]];
+         i = parent[i];
+      }
+      return i;
+   }
+
+   /**
+    * Plane frame of a face, with origin at the world origin, giving
+    * in-plane coordinates.
+    */
+   private static final class FaceFrame {
+      final RigidTransform3d TPW = new RigidTransform3d();
+
+      FaceFrame (Face face) {
+         this (face.getWorldNormal());
+      }
+
+      FaceFrame (Vector3d nrm) {
+         Polygon3dTriangulator.computePlaneFrame (TPW, nrm, null);
+      }
+
+      double x (Vector3d p) {
+         RotationMatrix3d R = TPW.R;
+         return R.m00*p.x + R.m10*p.y + R.m20*p.z;
+      }
+
+      double y (Vector3d p) {
+         RotationMatrix3d R = TPW.R;
+         return R.m01*p.x + R.m11*p.y + R.m21*p.z;
+      }
+   }
+
+   /**
+    * Planar graph for subdividing a single face. Nodes are indexed locally;
+    * edges are boundary pieces or cuts. Dart 2*e goes from edge tail to
+    * head, and dart 2*e+1 goes the opposite way. The reverse darts of
+    * boundary pieces lie outside the face and are not walked.
+    */
+   // shared empty cut dart list for face graph nodes without cuts; never
+   // modified
+   private static final ArrayList<Integer> NO_DARTS = new ArrayList<>(0);
+
+   private class FaceGraph {
+      Face myFace;
+      int myMeshNum;
+      FaceFrame myFrame;
+      double[] myX, myY;        // 2D coordinates of nodes
+
+      int[] myNodeIds = new int[8]; // global ids
+      int myNumNodes;
+      // global id -> node map, built only for larger graphs; smaller ones
+      // are searched linearly
+      HashMap<Integer,Integer> myNodeMap;
+      int myNumBoundary;        // nodes [0,myNumBoundary) form the boundary
+      // boundary node direction reference (direction of its face edge)
+      ArrayList<Vector3d> myEdgeDirs = new ArrayList<>();
+
+      ArrayList<int[]> myEdges = new ArrayList<>(); // {tail, head}
+      ArrayList<Integer> myEdgeContour = new ArrayList<>(); // -1 if boundary
+      int myNumBoundaryEdges;   // edges [0,myNumBoundaryEdges) are boundary
+      // outgoing cut darts at each node, sorted by angle
+      ArrayList<ArrayList<Integer>> myCutDarts = new ArrayList<>();
+      double[] myDartAngles;
+
+      int nodeId (int node) {
+         return myNodeIds[node];
+      }
+
+      int addNode (int gid) {
+         if (myNodeMap == null) {
+            for (int i=0; i<myNumNodes; i++) {
+               if (myNodeIds[i] == gid) {
+                  return i;
+               }
+            }
+         }
+         else {
+            Integer idx = myNodeMap.get (gid);
+            if (idx != null) {
+               return idx;
+            }
+         }
+         int idx = myNumNodes;
+         if (idx == myNodeIds.length) {
+            myNodeIds = Arrays.copyOf (myNodeIds, 2*idx);
+         }
+         myNodeIds[myNumNodes++] = gid;
+         if (myNodeMap != null) {
+            myNodeMap.put (gid, idx);
+         }
+         else if (myNumNodes > 16) {
+            myNodeMap = new HashMap<>();
+            for (int i=0; i<myNumNodes; i++) {
+               myNodeMap.put (myNodeIds[i], i);
+            }
+         }
+         myCutDarts.add (NO_DARTS);
+         return idx;
+      }
+
+      private void addCutDart (int node, int dart) {
+         ArrayList<Integer> darts = myCutDarts.get(node);
+         if (darts == NO_DARTS) {
+            darts = new ArrayList<>(2);
+            myCutDarts.set (node, darts);
+         }
+         darts.add (dart);
+      }
+
+      int tail (int dart) {
+         int[] e = myEdges.get (dart/2);
+         return (dart%2 == 0) ? e[0] : e[1];
+      }
+
+      int head (int dart) {
+         int[] e = myEdges.get (dart/2);
+         return (dart%2 == 0) ? e[1] : e[0];
+      }
+
+      boolean isBoundaryDart (int dart) {
+         return dart/2 < myNumBoundaryEdges;
+      }
+
+      boolean isBoundaryNode (int node) {
+         return node < myNumBoundary;
+      }
+
+      FaceGraph (
+         Face face, int meshNum, CsgBuilder bld, ArrayList<int[]> cuts) {
+         myFace = face;
+         myMeshNum = meshNum;
+         myFrame = new FaceFrame (face);
+
+         // boundary nodes: vertices and edge mips, in CCW order
+         HalfEdge he0 = face.firstHalfEdge();
+         HalfEdge he = he0;
+         do {
+            Vector3d dir = new Vector3d();
+            dir.sub (he.getHead().getWorldPoint(), he.getTail().getWorldPoint());
+            addNode (bld.vertexId (he.getTail(), meshNum));
+            myEdgeDirs.add (dir);
+            EdgeInfo einfo = myEdgeInfos.get (he.getPrimary());
+            if (einfo != null) {
+               int nm = einfo.numMips();
+               for (int k=0; k<nm; k++) {
+                  IntersectionPoint mip =
+                     einfo.getMip (he.isPrimary() ? k : nm-1-k);
+                  int gid = bld.mipId (mip);
+                  if (gid == -1) {
+                     if (!bld.isSkipped (mip)) {
+                        csgMissingMips++;
+                     }
+                     continue;
+                  }
+                  addNode (gid);
+                  myEdgeDirs.add (dir);
+               }
+            }
+            he = he.getNext();
+         }
+         while (he != he0);
+         myNumBoundary = myNumNodes;
+         for (int i=0; i<myNumBoundary; i++) {
+            myEdges.add (new int[] { i, (i+1)%myNumBoundary });
+            myEdgeContour.add (-1);
+         }
+         myNumBoundaryEdges = myEdges.size();
+         // cut edges
+         if (cuts != null) {
+            for (int[] cut : cuts) {
+               if (cut[0] == -1 || cut[1] == -1) {
+                  continue;
+               }
+               int n0 = addNode (cut[0]);
+               int n1 = addNode (cut[1]);
+               int e = myEdges.size();
+               myEdges.add (new int[] { n0, n1 });
+               myEdgeContour.add (cut[2]);
+               addCutDart (n0, 2*e);
+               addCutDart (n1, 2*e+1);
+            }
+         }
+         // 2D coordinates
+         int nn = myNumNodes;
+         myX = new double[nn];
+         myY = new double[nn];
+         for (int i=0; i<nn; i++) {
+            Point3d p = bld.myPos[nodeId(i)];
+            myX[i] = myFrame.x (p);
+            myY[i] = myFrame.y (p);
+         }
+         sortCutDarts();
+         for (int i=0; i<nn; i++) {
+            int ncuts = myCutDarts.get(i).size();
+            if (i < myNumBoundary) {
+               if (bld.myMips[nodeId(i)] != null && ncuts != 1) {
+                  csgBadBoundaryDegree++;
+                  if (csgDebug) {
+                     System.out.println (
+                        "BAD BOUNDARY DEGREE "+ncuts+" mesh"+meshNum+
+                        " face "+face.getIndex()+" node "+
+                        csgNodeStr(nodeId(i),bld));
+                  }
+               }
+            }
+            else if (ncuts != 2) {
+               csgBadInteriorDegree++;
+               if (csgDebug) {
+                  System.out.println (
+                     "BAD INTERIOR DEGREE "+ncuts+" mesh"+meshNum+
+                     " face "+face.getIndex()+" node "+
+                     csgNodeStr(nodeId(i),bld));
+               }
+            }
+         }
+      }
+
+      private double dartAngle (int dart, double refx, double refy) {
+         int t = tail (dart);
+         int h = head (dart);
+         double dx = myX[h]-myX[t];
+         double dy = myY[h]-myY[t];
+         double cross = refx*dy - refy*dx;
+         double dot = refx*dx + refy*dy;
+         double ang = Math.atan2 (cross, dot);
+         if (ang < -Math.PI/2) {
+            ang += 2*Math.PI;
+         }
+         return ang;
+      }
+
+      /**
+       * Sorts the outgoing cut darts at each node by angle. This only
+       * matters at boundary nodes with more than one cut, or interior nodes
+       * with more than two; otherwise the walk is purely combinatorial.
+       */
+      private void sortCutDarts() {
+         myDartAngles = new double[2*myEdges.size()];
+         for (int node=0; node<myCutDarts.size(); node++) {
+            ArrayList<Integer> darts = myCutDarts.get(node);
+            int ndarts = darts.size();
+            boolean needSort =
+               isBoundaryNode(node) ? ndarts > 1 : ndarts > 2;
+            if (!needSort) {
+               continue;
+            }
+            double refx, refy;
+            if (isBoundaryNode(node)) {
+               Vector3d dir = myEdgeDirs.get(node);
+               refx = myFrame.x (dir);
+               refy = myFrame.y (dir);
+            }
+            else {
+               refx = 1;
+               refy = 0;
+            }
+            for (int d : darts) {
+               myDartAngles[d] = dartAngle (d, refx, refy);
+            }
+            Collections.sort (
+               darts, (d0, d1) ->
+               Double.compare (myDartAngles[d0], myDartAngles[d1]));
+         }
+      }
+
+      /**
+       * Returns the next dart around the face to the left of {@code dart}.
+       */
+      int nextDart (int dart) {
+         int v = head (dart);
+         ArrayList<Integer> cuts = myCutDarts.get(v);
+         if (isBoundaryNode (v)) {
+            int bfwd = 2*v; // boundary edge v is from node v to node v+1
+            if (isBoundaryDart (dart)) {
+               return cuts.isEmpty() ? bfwd : cuts.get(cuts.size()-1);
+            }
+            else {
+               int i = cuts.indexOf (dart^1);
+               return i > 0 ? cuts.get(i-1) : bfwd;
+            }
+         }
+         else {
+            int n = cuts.size();
+            int i = cuts.indexOf (dart^1);
+            return cuts.get ((i-1+n)%n);
+         }
+      }
+
+      int[] cycleIds (ArrayList<Integer> darts) {
+         int[] ids = new int[darts.size()];
+         for (int k=0; k<ids.length; k++) {
+            ids[k] = nodeId (tail (darts.get(k)));
+         }
+         return ids;
+      }
+
+      ArrayList<Integer> walk (int dart0, boolean[] visited) {
+         ArrayList<Integer> darts = new ArrayList<>();
+         int dart = dart0;
+         do {
+            if (visited[dart]) {
+               // should not happen; prevents infinite loops
+               break;
+            }
+            visited[dart] = true;
+            darts.add (dart);
+            dart = nextDart (dart);
+         }
+         while (dart != dart0);
+         return darts;
+      }
+
+      double signedArea (int[] nodes) {
+         double a = 0;
+         for (int k=0; k<nodes.length; k++) {
+            int i0 = nodes[k];
+            int i1 = nodes[(k+1)%nodes.length];
+            a += myX[i0]*myY[i1] - myX[i1]*myY[i0];
+         }
+         return a/2;
+      }
+
+      int[] cycleNodes (ArrayList<Integer> darts) {
+         int[] nodes = new int[darts.size()];
+         for (int k=0; k<nodes.length; k++) {
+            nodes[k] = tail (darts.get(k));
+         }
+         return nodes;
+      }
+
+      boolean pointInPolygon (double px, double py, int[] nodes) {
+         boolean inside = false;
+         int n = nodes.length;
+         for (int i=0, j=n-1; i<n; j=i++) {
+            double xi = myX[nodes[i]], yi = myY[nodes[i]];
+            double xj = myX[nodes[j]], yj = myY[nodes[j]];
+            if ((yi > py) != (yj > py)) {
+               double xc = xj + (py-yj)*(xi-xj)/(yi-yj);
+               if (px < xc) {
+                  inside = !inside;
+               }
+            }
+         }
+         return inside;
+      }
+
+      double distanceToPolygon (double px, double py, int[] nodes) {
+         double dmin = Double.POSITIVE_INFINITY;
+         int n = nodes.length;
+         for (int i=0, j=n-1; i<n; j=i++) {
+            double ax = myX[nodes[j]], ay = myY[nodes[j]];
+            double bx = myX[nodes[i]], by = myY[nodes[i]];
+            double dx = bx-ax, dy = by-ay;
+            double len2 = dx*dx + dy*dy;
+            double s = 0;
+            if (len2 > 0) {
+               s = ((px-ax)*dx + (py-ay)*dy)/len2;
+               s = Math.max (0, Math.min (1, s));
+            }
+            double ex = ax + s*dx - px;
+            double ey = ay + s*dy - py;
+            dmin = Math.min (dmin, Math.sqrt (ex*ex + ey*ey));
+         }
+         return dmin;
+      }
+   }
+
+   /**
+    * Subdivides a face into regions, adding them to the builder. Returns
+    * the regions created.
+    */
+   /**
+    * Returns true if any edge of {@code face} has intersection points.
+    */
+   private boolean hasEdgeMips (Face face) {
+      HalfEdge he0 = face.firstHalfEdge();
+      HalfEdge he = he0;
+      do {
+         EdgeInfo einfo = myEdgeInfos.get (he.getPrimary());
+         if (einfo != null && einfo.numMips() > 0) {
+            return true;
+         }
+         he = he.getNext();
+      }
+      while (he != he0);
+      return false;
+   }
+
+   /**
+    * Returns the global ids of the vertices of a face.
+    */
+   private int[] faceVertexIds (Face face, int meshNum, CsgBuilder bld) {
+      int nv = face.numVertices();
+      int[] ids = new int[nv];
+      HalfEdge he = face.firstHalfEdge();
+      for (int k=0; k<nv; k++) {
+         ids[k] = bld.vertexId (he.getTail(), meshNum);
+         he = he.getNext();
+      }
+      return ids;
+   }
+
+   /**
+    * Identifies the faces of {@code mesh} that are cut, i.e., that have
+    * cuts or mips on their edges. All other faces are uncut.
+    */
+   private boolean[] findCutFaces (PolygonalMesh mesh, CsgBuilder bld) {
+      boolean[] isCut = new boolean[mesh.numFaces()];
+      for (Face face : bld.myFaceCuts.keySet()) {
+         isCut[face.getIndex()] = true;
+      }
+      for (Map.Entry<HalfEdge,EdgeInfo> entry : myEdgeInfos.entrySet()) {
+         HalfEdge he = entry.getKey();
+         if (entry.getValue().numMips() > 0 && edgeOnMesh (he, mesh)) {
+            isCut[he.getFace().getIndex()] = true;
+            if (he.opposite != null) {
+               isCut[he.opposite.getFace().getIndex()] = true;
+            }
+         }
+      }
+      return isCut;
+   }
+
+   /**
+    * Creates a region for each patch of connected uncut faces of {@code
+    * mesh}. All faces of a patch have the same label, as do regions sharing
+    * an uncut edge, and so the patch is equivalent to a set of single-face
+    * regions, but is much cheaper to create, label and output. Patches are
+    * made adjacent to the regions of cut faces with which they share edges,
+    * via {@code pieceMap}.
+    */
+   private void addUncutPatches (
+      PolygonalMesh mesh, int meshNum, boolean[] isCut, CsgBuilder bld,
+      LongHashMap<CsgRegion> pieceMap) {
+
+      int nf = mesh.numFaces();
+      int[] parent = new int[nf];
+      for (int i=0; i<nf; i++) {
+         parent[i] = i;
+      }
+      for (int fi=0; fi<nf; fi++) {
+         if (isCut[fi]) {
+            continue;
+         }
+         HalfEdge he0 = mesh.getFace(fi).firstHalfEdge();
+         HalfEdge he = he0;
+         do {
+            if (he.opposite != null) {
+               int fj = he.opposite.getFace().getIndex();
+               if (!isCut[fj]) {
+                  int ri = findRoot (parent, fi);
+                  int rj = findRoot (parent, fj);
+                  if (ri != rj) {
+                     parent[Math.max(ri,rj)] = Math.min(ri,rj);
+                  }
+               }
+            }
+            he = he.getNext();
+         }
+         while (he != he0);
+      }
+      CsgRegion[] patches = new CsgRegion[nf];
+      for (int fi=0; fi<nf; fi++) {
+         if (isCut[fi]) {
+            continue;
+         }
+         Face face = mesh.getFace(fi);
+         int root = findRoot (parent, fi);
+         CsgRegion r = patches[root];
+         if (r == null) {
+            r = new CsgRegion (meshNum, face);
+            r.patchFaces = new ArrayList<>();
+            patches[root] = r;
+            bld.myRegions.add (r);
+         }
+         r.patchFaces.add (face);
+         // adjacency with regions of cut faces (or other meshes' faces, for
+         // non-manifold or open edges), via edges not shared with uncut faces
+         HalfEdge he0 = face.firstHalfEdge();
+         HalfEdge he = he0;
+         do {
+            if (he.opposite == null ||
+                isCut[he.opposite.getFace().getIndex()]) {
+               int t = bld.vertexId (he.getTail(), meshNum);
+               int h = bld.vertexId (he.getHead(), meshNum);
+               CsgRegion nbr = pieceMap.remove (dartKey (h, t));
+               if (nbr != null) {
+                  r.addAdjacent (nbr, /*flip=*/false, 0);
+               }
+               else {
+                  pieceMap.put (dartKey (t, h), r);
+               }
+            }
+            he = he.getNext();
+         }
+         while (he != he0);
+      }
+   }
+
+   private void subdivideFace (
+      Face face, int meshNum, CsgBuilder bld,
+      LongHashMap<CsgRegion> pieceMap) {
+
+      ArrayList<int[]> cuts = bld.myFaceCuts.get (face);
+      FaceGraph graph = new FaceGraph (face, meshNum, bld, cuts);
+      checkChordCrossings (graph, bld);
+      int ndarts = 2*graph.myEdges.size();
+      boolean[] visited = new boolean[ndarts];
+      for (int e=0; e<graph.myNumBoundaryEdges; e++) {
+         visited[2*e+1] = true; // exterior darts
+      }
+      // region using each cut dart
+      CsgRegion[] dartRegion = new CsgRegion[ndarts];
+      // left label for forward cut darts
+      int leftLabel = (meshNum == 0 ? 1 : 0);
+
+      // boundary-connected regions
+      ArrayList<CsgRegion> bregions = new ArrayList<>();
+      ArrayList<int[]> bnodes = new ArrayList<>();
+      for (int e=0; e<graph.myNumBoundaryEdges; e++) {
+         if (!visited[2*e]) {
+            ArrayList<Integer> darts = graph.walk (2*e, visited);
+            CsgRegion r = new CsgRegion (meshNum, face);
+            r.outer = graph.cycleIds (darts);
+            for (int d : darts) {
+               if (graph.isBoundaryDart (d)) {
+                  int t = graph.nodeId(graph.tail(d));
+                  int h = graph.nodeId(graph.head(d));
+                  CsgRegion nbr = pieceMap.remove (dartKey (h, t));
+                  if (nbr != null) {
+                     r.addAdjacent (nbr, /*flip=*/false, 0);
+                  }
+                  else {
+                     pieceMap.put (dartKey (t, h), r);
+                  }
+               }
+               else {
+                  r.hasCuts = true;
+                  dartRegion[d] = r;
+                  addCutSeed (r, d, graph, leftLabel, bld);
+               }
+            }
+            bregions.add (r);
+            bnodes.add (graph.cycleNodes (darts));
+            bld.myRegions.add (r);
+            if (r.seedIn > 0 && r.seedOut > 0) {
+               csgMixedSeeds++;
+            }
+            if (csgDebug && r.seedIn > 0 && r.seedOut > 0) {
+               printCsgRegion ("MIXED", r, graph, darts, bld);
+            }
+         }
+      }
+      // floating components: remaining unvisited cut darts
+      ArrayList<CsgLoop> loops = new ArrayList<>();
+      ArrayList<int[]> loopNodes = new ArrayList<>();
+      for (int d0=0; d0<ndarts; d0++) {
+         if (visited[d0]) {
+            continue;
+         }
+         // walk the forward direction first
+         int d = (d0%2 == 0) ? d0 : d0^1;
+         if (visited[d]) {
+            d = d0;
+         }
+         ArrayList<Integer> darts = graph.walk (d, visited);
+         // check if this is a simple loop of forward darts whose reverse is
+         // unvisited
+         boolean simple = true;
+         for (int dd : darts) {
+            if (visited[dd^1] ||
+                graph.myCutDarts.get(graph.head(dd)).size() != 2 ||
+                graph.isBoundaryNode(graph.head(dd))) {
+               simple = false;
+               break;
+            }
+         }
+         ArrayList<Integer> rdarts = null;
+         if (simple) {
+            rdarts = graph.walk (darts.get(0)^1, visited);
+            if (rdarts.size() != darts.size()) {
+               simple = false;
+            }
+         }
+         if (simple) {
+            CsgLoop loop = new CsgLoop();
+            int[] ids = graph.cycleIds (darts);
+            if (darts.get(0)%2 != 0) {
+               // walked backward; reverse to get contour order
+               reverse (ids);
+            }
+            loop.fwd = ids;
+            loop.contourIdx = graph.myEdgeContour.get(darts.get(0)/2);
+            CsgRegion inner = new CsgRegion (meshNum, face);
+            inner.innerOf = loop;
+            inner.hasCuts = true;
+            loop.inner = inner;
+            loops.add (loop);
+            loopNodes.add (graph.cycleNodes (darts));
+            bld.myRegions.add (inner);
+         }
+         else {
+            // Complex floating component (not expected). Walk all faces;
+            // the one with the most negative area is a hole in the
+            // containing region, and the others are seeded regions.
+            csgComplexFloating++;
+            ArrayList<ArrayList<Integer>> faces = new ArrayList<>();
+            faces.add (darts);
+            if (rdarts != null) {
+               faces.add (rdarts);
+            }
+            boolean added = true;
+            while (added) {
+               added = false;
+               for (ArrayList<Integer> f : new ArrayList<>(faces)) {
+                  for (int dd : f) {
+                     if (!visited[dd^1]) {
+                        faces.add (graph.walk (dd^1, visited));
+                        added = true;
+                     }
+                  }
+               }
+            }
+            int imin = 0;
+            double amin = Double.POSITIVE_INFINITY;
+            for (int i=0; i<faces.size(); i++) {
+               double a = graph.signedArea (graph.cycleNodes (faces.get(i)));
+               if (a < amin) {
+                  amin = a;
+                  imin = i;
+               }
+            }
+            for (int i=0; i<faces.size(); i++) {
+               ArrayList<Integer> f = faces.get(i);
+               if (i == imin) {
+                  // add as fixed hole to the first boundary region
+                  // containing it
+                  int[] nodes = graph.cycleNodes (f);
+                  CsgRegion container = findContainer (
+                     graph, nodes, bregions, bnodes);
+                  container.addFixedHole (graph.cycleIds (f));
+               }
+               else {
+                  CsgRegion r = new CsgRegion (meshNum, face);
+                  r.outer = graph.cycleIds (f);
+                  r.hasCuts = true;
+                  for (int dd : f) {
+                     dartRegion[dd] = r;
+                     addCutSeed (r, dd, graph, leftLabel, bld);
+                  }
+                  bld.myRegions.add (r);
+               }
+            }
+         }
+      }
+      // nesting of simple floating loops
+      int nloops = loops.size();
+      if (nloops > 0) {
+         int[][] contains = new int[nloops][];
+         ArrayList<ArrayList<Integer>> containers = new ArrayList<>();
+         for (int i=0; i<nloops; i++) {
+            int[] nodes = loopNodes.get(i);
+            double px = graph.myX[nodes[0]];
+            double py = graph.myY[nodes[0]];
+            ArrayList<Integer> clist = new ArrayList<>();
+            for (int j=0; j<nloops; j++) {
+               if (j != i && graph.pointInPolygon (px, py, loopNodes.get(j))) {
+                  clist.add (j);
+               }
+            }
+            containers.add (clist);
+         }
+         for (int i=0; i<nloops; i++) {
+            CsgLoop loop = loops.get(i);
+            ArrayList<Integer> clist = containers.get(i);
+            int parent = -1;
+            int maxDepth = -1;
+            for (int j : clist) {
+               if (containers.get(j).size() > maxDepth) {
+                  maxDepth = containers.get(j).size();
+                  parent = j;
+               }
+            }
+            if (parent != -1) {
+               loop.parent = loops.get(parent).inner;
+            }
+            else {
+               loop.parent = findContainer (
+                  graph, loopNodes.get(i), bregions, bnodes);
+            }
+            loop.parent.addLoopHole (loop);
+            loop.inner.addAdjacent (loop.parent, /*flip=*/true, 2);
+         }
+      }
+      // adjacency across cuts
+      for (int e=graph.myNumBoundaryEdges; e<graph.myEdges.size(); e++) {
+         CsgRegion r0 = dartRegion[2*e];
+         CsgRegion r1 = dartRegion[2*e+1];
+         if (r0 != null && r1 != null && r0 != r1) {
+            r0.addAdjacent (r1, /*flip=*/true, 1);
+         }
+      }
+   }
+
+   /**
+    * Records the seed constraint implied by a region using a cut dart: the
+    * region is to the left of the dart, and so for mesh0 (mesh1) it is
+    * inside (outside) the other mesh if the dart is in the contour
+    * direction, unless the contour's orientation is flipped.
+    */
+   private void addCutSeed (
+      CsgRegion r, int dart, FaceGraph graph, int leftLabel,
+      CsgBuilder bld) {
+      int rev = dart%2;
+      if ((rev == 0) == (leftLabel == 1)) {
+         r.seedIn++;
+      }
+      else {
+         r.seedOut++;
+      }
+      bld.addSeed (r, graph.myEdgeContour.get(dart/2), leftLabel ^ rev);
+   }
+
+   /**
+    * Diagnostic: finds the chords (cut paths between boundary nodes) of a
+    * face graph and counts pairs that cross with respect to the cyclic
+    * boundary order, which indicates that the mip order along an edge is
+    * inconsistent with the contours.
+    */
+   private void checkChordCrossings (FaceGraph graph, CsgBuilder bld) {
+      int nb = graph.myNumBoundary;
+      ArrayList<int[]> chords = new ArrayList<>();
+      for (int v=0; v<nb; v++) {
+         for (int d : graph.myCutDarts.get(v)) {
+            // follow the path from v
+            int dart = d;
+            int cnt = 0;
+            while (!graph.isBoundaryNode (graph.head(dart)) &&
+                   cnt++ < graph.myEdges.size()) {
+               int h = graph.head (dart);
+               ArrayList<Integer> cds = graph.myCutDarts.get(h);
+               if (cds.size() != 2) break;
+               dart = (cds.get(0) == (dart^1)) ? cds.get(1) : cds.get(0);
+            }
+            int w = graph.head (dart);
+            if (graph.isBoundaryNode(w) && v < w) {
+               chords.add (new int[] { v, w, d%2 });
+            }
+         }
+      }
+      for (int i=0; i<chords.size(); i++) {
+         int a = chords.get(i)[0], b = chords.get(i)[1];
+         for (int j=i+1; j<chords.size(); j++) {
+            int c = chords.get(j)[0], d = chords.get(j)[1];
+            boolean cin = (c > a && c < b);
+            boolean din = (d > a && d < b);
+            boolean shared = (c==a || c==b || d==a || d==b);
+            if (!shared && cin != din) {
+               csgChordCrossings++;
+               if (csgDebug) {
+                  System.out.println (
+                     "CHORD CROSSING mesh"+graph.myMeshNum+" face "+
+                     graph.myFace.getIndex()+" nb="+nb+": "+
+                     a+"-"+b+" ("+chordStr(graph,a,b,bld)+") vs "+
+                     c+"-"+d+" ("+chordStr(graph,c,d,bld)+")");
+                  for (int k=0; k<nb; k++) {
+                     int gid = graph.nodeId(k);
+                     IntersectionPoint mip = bld.myMips[gid];
+                     String extra = "";
+                     if (mip != null) {
+                        extra = " E"+mip.edge.vertexStr()+" F"+
+                           mip.face.getIndex()+" code="+
+                           Integer.toHexString(mip.intersectionCode);
+                     }
+                     System.out.println (
+                        "   "+k+" "+csgNodeStr(gid,bld)+" "+
+                        bld.myPos[gid].toString("%20.16f")+extra);
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   private String chordStr (FaceGraph g, int a, int b, CsgBuilder bld) {
+      return csgNodeStr (g.nodeId(a), bld) + "," +
+         csgNodeStr (g.nodeId(b), bld);
+   }
+
+   /**
+    * Finds the chords of a face: maximal paths of cuts that start and end
+    * at mips on the face's boundary. Returned as pairs of global ids.
+    */
+   private ArrayList<int[]> findFaceChords (
+      Face face, PolygonalMesh mesh, CsgBuilder bld) {
+      ArrayList<int[]> chords = new ArrayList<>();
+      ArrayList<int[]> cuts = bld.myFaceCuts.get (face);
+      if (cuts == null) {
+         return chords;
+      }
+      HashMap<Integer,Integer> next = new HashMap<>();
+      for (int[] cut : cuts) {
+         if (cut[0] != -1 && cut[1] != -1) {
+            next.put (cut[0], cut[1]);
+         }
+      }
+      for (int[] cut : cuts) {
+         int a = cut[0];
+         if (a == -1 || !edgeOnMesh (bld.myMips[a].edge, mesh)) {
+            continue;
+         }
+         int b = cut[1];
+         int cnt = 0;
+         while (b != -1 && !edgeOnMesh (bld.myMips[b].edge, mesh) &&
+                cnt++ < cuts.size()) {
+            Integer nb = next.get (b);
+            b = (nb != null ? nb : -1);
+         }
+         if (b != -1 && edgeOnMesh (bld.myMips[b].edge, mesh)) {
+            chords.add (new int[] { a, b });
+         }
+      }
+      return chords;
+   }
+
+   /**
+    * Counts the pairs of chords of a face that cross with respect to the
+    * cyclic order of the face's boundary.
+    */
+   private int countChordCrossings (
+      Face face, ArrayList<int[]> chords, CsgBuilder bld) {
+      if (chords.size() < 2) {
+         return 0;
+      }
+      HashMap<Integer,Integer> pos = new HashMap<>();
+      int k = 0;
+      HalfEdge he0 = face.firstHalfEdge();
+      HalfEdge he = he0;
+      do {
+         k++; // for the tail vertex
+         EdgeInfo einfo = myEdgeInfos.get (he.getPrimary());
+         if (einfo != null) {
+            int nm = einfo.numMips();
+            for (int i=0; i<nm; i++) {
+               IntersectionPoint mip =
+                  einfo.getMip (he.isPrimary() ? i : nm-1-i);
+               if (!bld.isSkipped (mip)) {
+                  pos.put (bld.mipId (mip), k++);
+               }
+            }
+         }
+         he = he.getNext();
+      }
+      while (he != he0);
+      int ncross = 0;
+      for (int i=0; i<chords.size(); i++) {
+         int a = pos.get (chords.get(i)[0]);
+         int b = pos.get (chords.get(i)[1]);
+         if (a > b) {
+            int tmp = a; a = b; b = tmp;
+         }
+         for (int j=i+1; j<chords.size(); j++) {
+            int c = pos.get (chords.get(j)[0]);
+            int d = pos.get (chords.get(j)[1]);
+            boolean cin = (c > a && c < b);
+            boolean din = (d > a && d < b);
+            if (cin != din && c != a && c != b && d != a && d != b) {
+               ncross++;
+            }
+         }
+      }
+      return ncross;
+   }
+
+   /**
+    * Reorders mips along edges to remove chord crossings. The order of
+    * mips that are within a small distance of each other along an edge is
+    * not reliably determined numerically, and so adjacent pairs of such
+    * mips are swapped whenever this reduces the number of chord crossings
+    * in the two faces adjacent to the edge.
+    */
+   private void uncrossEdgeMips (PolygonalMesh mesh, CsgBuilder bld) {
+      double tieTol = 10*myPositionTol;
+      HashMap<Face,ArrayList<int[]>> faceChords = new HashMap<>();
+      HashMap<Face,Integer> faceCrossings = new HashMap<>();
+      ArrayDeque<Face> queue = new ArrayDeque<>();
+      for (Face face : bld.myFaceCuts.keySet()) {
+         ArrayList<int[]> chords = findFaceChords (face, mesh, bld);
+         faceChords.put (face, chords);
+         int ncross = countChordCrossings (face, chords, bld);
+         faceCrossings.put (face, ncross);
+         if (ncross > 0) {
+            queue.add (face);
+         }
+      }
+      LongHashSet swappedPairs = new LongHashSet();
+      int maxIters = 100*(queue.size()+1);
+      int iter = 0;
+      while (!queue.isEmpty() && iter++ < maxIters) {
+         Face face = queue.poll();
+         if (faceCrossings.get(face) == 0) {
+            continue;
+         }
+         boolean improved = false;
+         HalfEdge he0 = face.firstHalfEdge();
+         HalfEdge he = he0;
+         do {
+            EdgeInfo einfo = myEdgeInfos.get (he.getPrimary());
+            Face oface = he.opposite != null ? he.opposite.getFace() : null;
+            if (einfo != null) {
+               for (int i=0; i<einfo.numMips()-1 && !improved; i++) {
+                  IntersectionPoint p0 = einfo.getMip(i);
+                  IntersectionPoint p1 = einfo.getMip(i+1);
+                  if (p0.distance (p1) > tieTol) {
+                     continue;
+                  }
+                  int before = faceCrossings.get(face);
+                  if (oface != null && faceCrossings.containsKey(oface)) {
+                     before += faceCrossings.get(oface);
+                  }
+                  swapMips (einfo, i);
+                  int nf = countChordCrossings (
+                     face, faceChords.get(face), bld);
+                  int no = 0;
+                  if (oface != null && faceChords.containsKey(oface)) {
+                     no = countChordCrossings (
+                        oface, faceChords.get(oface), bld);
+                  }
+                  if (csgDebug) {
+                     System.out.println (
+                        "SWAP TRY face "+face.getIndex()+" oface "+
+                        (oface!=null ? oface.getIndex() : -1)+" "+
+                        csgNodeStr(bld.mipId(p0),bld)+","+
+                        csgNodeStr(bld.mipId(p1),bld)+
+                        " before="+before+" after="+nf+"+"+no);
+                  }
+                  long pairKey = edgeKeyUndirected (
+                     bld.mipId(p0), bld.mipId(p1));
+                  // Accept swaps that reduce the total number of crossings,
+                  // or that move crossings from this face into the
+                  // opposite face (so they can be resolved there, as
+                  // around a vertex fan). Each pair is swapped at most once
+                  // by a neutral move, to ensure termination.
+                  boolean accept = (nf + no < before);
+                  if (!accept && nf + no == before &&
+                      nf < faceCrossings.get(face) &&
+                      !swappedPairs.contains (pairKey)) {
+                     accept = true;
+                  }
+                  if (accept) {
+                     swappedPairs.add (pairKey);
+                     faceCrossings.put (face, nf);
+                     if (oface != null && faceChords.containsKey(oface)) {
+                        faceCrossings.put (oface, no);
+                        if (no > 0) {
+                           queue.add (oface);
+                        }
+                     }
+                     csgMipSwaps++;
+                     improved = true;
+                  }
+                  else {
+                     swapMips (einfo, i); // undo
+                  }
+               }
+            }
+            he = he.getNext();
+         }
+         while (he != he0 && !improved);
+         if (improved && faceCrossings.get(face) > 0) {
+            queue.add (face);
+         }
+      }
+   }
+
+   private void swapMips (EdgeInfo einfo, int i) {
+      EdgeInfo.PointData tmp = einfo.myMips[i];
+      einfo.myMips[i] = einfo.myMips[i+1];
+      einfo.myMips[i+1] = tmp;
+   }
+
+   private static void reverse (int[] ids) {
+      for (int i=0, j=ids.length-1; i<j; i++, j--) {
+         int tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
+      }
+   }
+
+   private static int[] reversed (int[] ids) {
+      int[] rev = Arrays.copyOf (ids, ids.length);
+      reverse (rev);
+      return rev;
+   }
+
+   /**
+    * Finds the boundary-connected region of a face that contains a cycle
+    * of nodes, using the first node as a test point.
+    */
+   private CsgRegion findContainer (
+      FaceGraph graph, int[] nodes,
+      ArrayList<CsgRegion> bregions, ArrayList<int[]> bnodes) {
+      if (bregions.size() == 1) {
+         return bregions.get(0);
+      }
+      double px = graph.myX[nodes[0]];
+      double py = graph.myY[nodes[0]];
+      for (int k=0; k<bregions.size(); k++) {
+         if (graph.pointInPolygon (px, py, bnodes.get(k))) {
+            return bregions.get(k);
+         }
+      }
+      int kmin = 0;
+      double dmin = Double.POSITIVE_INFINITY;
+      for (int k=0; k<bregions.size(); k++) {
+         double d = graph.distanceToPolygon (px, py, bnodes.get(k));
+         if (d < dmin) {
+            dmin = d;
+            kmin = k;
+         }
+      }
+      return bregions.get(kmin);
+   }
+
+   /**
+    * Union-find with parity, used to solve the XOR constraints that relate
+    * region labels and contour orientation flips.
+    */
+   private static class ParityUnionFind {
+      int[] myParent;
+      int[] myParity; // parity relative to parent
+      int[] myRank;
+
+      ParityUnionFind (int n) {
+         myParent = new int[n];
+         myParity = new int[n];
+         myRank = new int[n];
+         for (int i=0; i<n; i++) {
+            myParent[i] = i;
+         }
+      }
+
+      int find (int i) {
+         int root = i;
+         int p = 0;
+         while (myParent[root] != root) {
+            p ^= myParity[root];
+            root = myParent[root];
+         }
+         // path compression
+         int cur = i;
+         int pcur = p;
+         while (myParent[cur] != root) {
+            int next = myParent[cur];
+            int pnext = pcur ^ myParity[cur];
+            myParent[cur] = root;
+            myParity[cur] = pcur;
+            cur = next;
+            pcur = pnext;
+         }
+         return root;
+      }
+
+      int parity (int i) {
+         find (i);
+         return myParent[i] == i ? 0 : myParity[i];
+      }
+
+      /**
+       * Requires value(i) XOR value(j) = p. Returns false if this
+       * conflicts with existing constraints.
+       */
+      boolean union (int i, int j, int p) {
+         int ri = find (i);
+         int pi = parity (i);
+         int rj = find (j);
+         int pj = parity (j);
+         if (ri == rj) {
+            return (pi ^ pj) == p;
+         }
+         if (myRank[ri] < myRank[rj]) {
+            int tmp = ri; ri = rj; rj = tmp;
+         }
+         myParent[rj] = ri;
+         myParity[rj] = pi ^ pj ^ p;
+         if (myRank[ri] == myRank[rj]) {
+            myRank[ri]++;
+         }
+         return true;
+      }
+   }
+
+   /**
+    * Computes, for each contour, a signed weight indicating how strongly
+    * the geometry supports its current orientation: positive values
+    * support it, and negative values support flipping it. The weight is
+    * the sum over all segments of n0 . (n1 x (pb - pa)), where n0 and n1
+    * are the normals of the segment faces on mesh0 and mesh1.
+    */
+   private double[] contourOrientationWeights (
+      ArrayList<IntersectionContour> contours) {
+      double[] weights = new double[contours.size()];
+      Vector3d dir = new Vector3d();
+      Vector3d xprod = new Vector3d();
+      for (int ci=0; ci<contours.size(); ci++) {
+         IntersectionContour c = contours.get(ci);
+         int nsegs = c.isClosed() ? c.size() : c.size()-1;
+         double w = 0;
+         for (int k=0; k<nsegs; k++) {
+            IntersectionPoint pa = c.get(k);
+            IntersectionPoint pb = c.getWrapped(k+1);
+            Face face0 = c.findSegmentFace (pa, pb, myMesh0);
+            Face face1 = c.findSegmentFace (pa, pb, myMesh1);
+            if (face0 != null && face1 != null) {
+               dir.sub (pb, pa);
+               xprod.cross (face1.getWorldNormal(), dir);
+               w += face0.getWorldNormal().dot (xprod);
+            }
+         }
+         weights[ci] = w;
+      }
+      return weights;
+   }
+
+   /**
+    * Labels all regions (of both meshes) as inside (1) or outside (0) the
+    * other mesh, and determines the orientation flip for each contour, by
+    * solving the XOR constraints implied by the topology: regions sharing
+    * an uncut edge piece have equal labels, the inside of a floating loop
+    * has the opposite label to its container, and a region using a cut
+    * dart has a label determined by the dart direction and the contour
+    * flip. Each connected component of the constraints leaves one free
+    * bit, which is chosen by a vote weighted by the geometric support for
+    * each contour's orientation, or, for components with no contours, by
+    * an inside test.
+    */
+   // label for regions omitted from the output regardless of region type
+   private static final int OMIT_LABEL = -2;
+
+   private int[] solveLabels (CsgBuilder bld) {
+      ArrayList<CsgRegion> regions = bld.myRegions;
+      int nr = regions.size();
+      int nc = myContours.size();
+      for (int i=0; i<nr; i++) {
+         regions.get(i).ufIdx = i;
+      }
+      if (csgDebug) {
+         printOddCycle (regions, bld);
+      }
+      ParityUnionFind uf = new ParityUnionFind (nr+nc);
+      for (CsgRegion r : regions) {
+         for (int k=0; k<r.adj.size(); k++) {
+            CsgRegion a = r.adj.get(k);
+            if (a.ufIdx < r.ufIdx) {
+               continue; // each adjacency is stored twice
+            }
+            if (!uf.union (r.ufIdx, a.ufIdx, r.adjFlip(k) ? 1 : 0)) {
+               if (csgDebug) {
+                  System.out.println (
+                     "ADJ CONFLICT type "+r.adjType(k)+": "+
+                     regionStr(r,bld)+" | "+regionStr(a,bld));
+               }
+               csgLabelConflicts++;
+               csgAdjConflicts[r.adjType(k)]++;
+            }
+         }
+      }
+      for (int k=0; k<bld.mySeeds.size(); k++) {
+         CsgRegion r = bld.mySeedRegions.get(k);
+         int[] seed = bld.mySeeds.get(k);
+         if (!uf.union (r.ufIdx, nr+seed[0], seed[1])) {
+            if (csgDebug && csgSeedConflicts < 5) {
+               System.out.println (
+                  "SEED CONFLICT contour "+seed[0]+" parity "+seed[1]+": "+
+                  regionStr(r,bld));
+            }
+            csgLabelConflicts++;
+            csgSeedConflicts++;
+         }
+      }
+      // choose the free bit for each component
+      double[] weights = contourOrientationWeights (myContours);
+      double[] score = new double[nr+nc];
+      boolean[] hasContour = new boolean[nr+nc];
+      for (int ci=0; ci<nc; ci++) {
+         int root = uf.find (nr+ci);
+         int p = uf.parity (nr+ci);
+         score[root] += (p == 0 ? weights[ci] : -weights[ci]);
+         hasContour[root] = true;
+      }
+      int[] rootVal = new int[nr+nc];
+      Arrays.fill (rootVal, -1);
+      for (int i=0; i<nr+nc; i++) {
+         if (uf.find(i) == i && hasContour[i]) {
+            rootVal[i] = (score[i] >= 0 ? 0 : 1);
+         }
+      }
+      // contour-free components: use an inside test on an uncut region
+      HashMap<Integer,CsgRegion> testRegions = new HashMap<>();
+      for (CsgRegion r : regions) {
+         int root = uf.find (r.ufIdx);
+         if (rootVal[root] == -1) {
+            CsgRegion test = testRegions.get (root);
+            if (test == null ||
+                (test.hasCuts || test.innerOf != null ||
+                 test.loopHoles != null || test.fixedHoles != null)) {
+               testRegions.put (root, r);
+            }
+         }
+      }
+      // floating loops in contour-free components, used to label them
+      // when the other mesh is open
+      HashMap<Integer,CsgRegion> loopRegions = new HashMap<>();
+      for (CsgRegion r : regions) {
+         int root = uf.find (r.ufIdx);
+         if (rootVal[root] == -1 && r.innerOf != null) {
+            loopRegions.putIfAbsent (root, r);
+         }
+      }
+      for (Integer root : testRegions.keySet()) {
+         csgUnseededComponents++;
+         CsgRegion test = testRegions.get (root);
+         PolygonalMesh other = getMesh (1-test.meshNum);
+         CsgRegion lr = loopRegions.get (root);
+         if (!other.isClosed() && lr != null) {
+            // isFaceInside() is always false for an open mesh. Instead, use
+            // the orientation of a floating loop: its inner region is to
+            // the left of the contour if the loop is counterclockwise.
+            CsgLoop loop = lr.innerOf;
+            int leftLabel = (lr.meshNum == 0 ? 1 : 0);
+            int croot = uf.find (nr+loop.contourIdx);
+            int flip = uf.parity (nr+loop.contourIdx) ^ rootVal[croot];
+            double area = signedArea (loop.fwd, new FaceFrame (lr.face), bld.myPos);
+            int label = leftLabel ^ flip ^ (area > 0 ? 0 : 1);
+            rootVal[root] = label ^ uf.parity (lr.ufIdx);
+         }
+         else if (!other.isClosed() && nc > 0) {
+            // inside/outside is undefined. As with the original CSG
+            // method, which only kept faces in regions bounded by
+            // contours, omit the component
+            rootVal[root] = OMIT_LABEL;
+         }
+         else {
+            int label = isFaceInside (test.face, other) ? 1 : 0;
+            rootVal[root] = label ^ uf.parity (test.ufIdx);
+         }
+      }
+      for (CsgRegion r : regions) {
+         int root = uf.find (r.ufIdx);
+         if (rootVal[root] == OMIT_LABEL) {
+            r.label = OMIT_LABEL;
+         }
+         else {
+            r.label = uf.parity (r.ufIdx) ^ rootVal[root];
+         }
+      }
+      int[] flips = new int[nc];
+      for (int ci=0; ci<nc; ci++) {
+         int root = uf.find (nr+ci);
+         flips[ci] = uf.parity (nr+ci) ^ rootVal[root];
+         if (flips[ci] != 0) {
+            csgFlippedContours++;
+         }
+      }
+      return flips;
+   }
+
+   private boolean isFaceInside (Face face, PolygonalMesh mesh) {
+      if (!mesh.isClosed()) {
+         return false;
+      }
+      Point3d pnt = new Point3d();
+      Vector3d nrm = new Vector3d();
+      face.computeWorldCentroid (pnt);
+      face.getWorldNormal (nrm);
+      pnt.scaledAdd (-myPositionTol, nrm);
+      return BVFeatureQuery.isInsideOrientedMesh (mesh, pnt);
+   }
+
+   /**
+    * Computes the boundary mesh of a CSG volume, using the meshes and
+    * contours described in the supplied {@link ContactInfo} object, which
+    * must correspond to those associated with the most recent intersection
+    * contours computed by this intersector. The CSG volume type is
+    * determined by the region types of {@code cinfo}, as described for
+    * {@link #createCSGMesh(RegionType,RegionType)}. The penetration regions
+    * themselves are not used.
+    *
+    * @param cinfo meshes, contours and region types from which the CSG
+    * boundary is to be constructed
+    * @return bounding mesh for resulting CSG volume
+    * @throws IllegalStateException if the contours and meshes 
+    * do not match the contours most recently produced by this intersector
+    */
+   public PolygonalMesh createCSGMesh (ContactInfo cinfo) {
+      if (cinfo.myMesh0 != myMesh0 ||
+          cinfo.myMesh1 != myMesh1 ||
+          cinfo.myContours != myContours) {
+         throw new IllegalStateException (
+            "Meshes and/or contours contained in <code>cinfo</code> do not "+
+            "match the contours most recently produced by this intersector");
+      }
+      return createCSGMesh (cinfo.getRegionsType(0), cinfo.getRegionsType(1));
+   }
+
+   /**
+    * Computes the boundary mesh of a CSG volume, using the meshes of the
+    * most recent intersection query of this intersector (and, if the old
+    * CSG engine is selected, its contours; see {@link
+    * #setUseNewCSGEngine}). Faces are subdivided using exact topology (see
+    * the class documentation).
+    *
+    * <p>Whether or not the regions for each mesh are "inside" or
+    * "outside" the opposite mesh determines the type
     * of CSG volume produced:
     * 
     * <table>
@@ -1782,398 +2977,256 @@ public class SurfaceMeshIntersector {
     *     <td>portion of mesh1 outside intersection</td>
     *   </tr>
     * </table>
-    * @param cinfo meshes, contours and penetration regions from
-    * which the CSG boundary is to be constructed
+    *
+    * <p>The meshes are normally closed. Open meshes are also handled: as
+    * with the original CSG method, a contour is ignored for a given mesh
+    * unless it divides it (i.e., is closed, or ends on open edges of the
+    * mesh at both ends), and orientation then determines inside and
+    * outside. Mesh components without dividing contours are inside if
+    * they are inside the other mesh, which is never the case if the other
+    * mesh is open.
+    *
+    * @param regions0 regions of mesh0 to be included
+    * @param regions1 regions of mesh1 to be included
     * @return bounding mesh for resulting CSG volume
-    * @throws IllegalStateException if the contours and meshes 
-    * do not match the contours most recently produced by this intersector
+    * @throws IllegalStateException if no contours have been computed
     */
-   public PolygonalMesh createCSGMesh (ContactInfo cinfo) {
-
-      if (cinfo.myMesh0 != myMesh0 ||
-          cinfo.myMesh1 != myMesh1 ||
-          cinfo.myContours != myContours) {
-         throw new IllegalStateException (
-            "Meshes and/or contours contained in <code>cinfo</code> do not "+
-            "match the contours most recently produced by this intersector");
-      }
-      
-      PolygonalMesh csgMesh;      
-
-      RegionType regions0 = cinfo.getRegionsType(0);
-      RegionType regions1 = cinfo.getRegionsType(1);     
-      if (cinfo.myContours.size() == 0 && 
-          regions0 != RegionType.NONE && regions1 != RegionType.NONE) {
-         // what to do here depends on the operation
-         if (regions0 == RegionType.INSIDE && 
-             regions1 == RegionType.INSIDE) {
-            // intersection
-            if (isInside (myMesh0, myMesh1)) {
-               csgMesh = myMesh0.copy();
-            }
-            else if (isInside (myMesh1, myMesh0)) {
-               csgMesh = myMesh1.copy();
-            }
-            else {
-               csgMesh = new PolygonalMesh();
-            }
+   public PolygonalMesh createCSGMesh (
+      RegionType regions0, RegionType regions1) {
+      if (csgUseNewEngine) {
+         if (myMesh0 == null) {
+            throw new IllegalStateException (
+               "No previous call was made to generate intersection contours");
          }
-         else if (regions0 == RegionType.OUTSIDE && 
-                  regions1 == RegionType.OUTSIDE) {
-            // union
-            csgMesh = myMesh0.copy();
-            csgMesh.addMesh (myMesh1, /*respectTransforms=*/true);
-         }
-         else if (regions0 == RegionType.OUTSIDE && 
-                  regions1 == RegionType.INSIDE) {
-            // difference mesh0 - mesh1
-            if (isInside (myMesh0, myMesh1)) {
-               csgMesh = new PolygonalMesh();
-            }
-            else {
-               csgMesh = new PolygonalMesh (myMesh0);
-               if (isInside (myMesh1, myMesh0)) {
-                  PolygonalMesh inside = myMesh1.copy();
-                  inside.flip();
-                  csgMesh.addMesh (inside, /*respectTransforms=*/true);
-               }              
-            }
-         }
-         else { // regions0 == INSIDE && regions1 == OUTSIDE
-            // difference mesh1 - mesh0
-            if (isInside (myMesh1, myMesh0)) {
-               csgMesh = new PolygonalMesh();
-            }
-            else {
-               csgMesh = new PolygonalMesh (myMesh1);
-               if (isInside (myMesh0, myMesh1)) {
-                  PolygonalMesh inside = myMesh0.copy();
-                  inside.flip();
-                  csgMesh.addMesh (inside, /*respectTransforms=*/true);
-               }
-            }            
-         }
-         return csgMesh;
+         return createCSGMeshNew (regions0, regions1);
       }
-//      if (cinfo.myContours == null || cinfo.myContours.size() == 0) {
-//         return null;
-//      }
-      csgMesh = new PolygonalMesh();
-      
-      // create the xips
-      for (EdgeInfo einfo : myEdgeInfos.values()) {
-         einfo.initializeXips();
-      }
-
-      // create the vertices
-      ArrayList<Vertex3d> contourVtxs = new ArrayList<Vertex3d>();
-      HashMap<Vertex3d,Vertex3d> vertexMap =
-         createContourVertices (cinfo.myContours, contourVtxs);
-
-      if (regions0 != RegionType.NONE) {
-         addCSGVerticesForMesh (vertexMap, 0, cinfo);
-      }
-      if (regions1 != RegionType.NONE) {
-         addCSGVerticesForMesh (vertexMap, 1, cinfo);
-      }
-
-      for (Vertex3d vtx : vertexMap.values()) {
-         csgMesh.addVertex (vtx);
-      }
-      for (Vertex3d vtx : contourVtxs) {
-         csgMesh.addVertex (vtx);
-      }
-
-      if (printContours) {
-         for (IntersectionContour c : cinfo.myContours) {
-            System.out.println ("contour " + getContourIndex(c));
-            for (IntersectionPoint p : c) {
-               System.out.println (toString (p));
-            }
-         }
-      }
-
-      int estNumVtxs = csgMesh.numVertices()*6;
-
-      boolean clockwise0 = (regions0 == RegionType.OUTSIDE);
-      boolean clockwise1 = (regions1 == RegionType.INSIDE);
-      boolean flip0 = regions1 != RegionType.NONE && !clockwise0 && !clockwise1;
-      boolean flip1 = regions0 != RegionType.NONE && clockwise0 && clockwise1;
-
-      if (regions0 != RegionType.NONE) {
-         addFacesFromMesh (
-            csgMesh, cinfo, /*meshNum=*/0, clockwise0, flip0,
-            vertexMap, estNumVtxs);
-      }
-      if (regions1 != RegionType.NONE) {
-         addFacesFromMesh (
-            csgMesh, cinfo, /*meshNum=*/1, clockwise1, flip1,
-            vertexMap, estNumVtxs);
-      }
-
-      return csgMesh;
+      return createCSGMeshOld (regions0, regions1);
    }
 
-   private void addFacesFromMesh (
-      PolygonalMesh result, ContactInfo cinfo, int meshNum,
-      boolean clockwise, boolean flipFaces,
-      HashMap<Vertex3d,Vertex3d> vertexMap, int estNumVtxs) {
-
-      // Allocate vertex space for faces based on the approximation that there
-      // are two triangles per vertex
-      ArrayList<Vertex3d> triVtxs = new ArrayList<Vertex3d>(estNumVtxs);
-
-      HashMap<Face,ArrayList<IntersectionContour>> faceContourMap =
-         new LinkedHashMap<Face,ArrayList<IntersectionContour>>();
-
-      ArrayList<Vertex3dList> innerHoles = new ArrayList<Vertex3dList>();
-      ArrayList<Vertex3dList> outerHoles = new ArrayList<Vertex3dList>();
-
-      for (PenetrationRegion r : cinfo.getRegions(meshNum)) {
-         faceContourMap.clear();
-         for (IntersectionContour c : r.myContours) {
-            Face face = c.containingFace;
-            if (face != null) {
-               ArrayList<IntersectionContour> contours =
-                  faceContourMap.get(face);
-               if (contours == null) {
-                  contours = new ArrayList<IntersectionContour>();
-                  faceContourMap.put (face, contours);
-               }
-               contours.add (c);
-            }
-         }
-         for (Face face : r.myFaces) {
-            ArrayList<IntersectionContour> contours =
-               faceContourMap.get(face);
-            if (contours != null) {
-               innerHoles.clear();
-               outerHoles.clear();
-               for (IntersectionContour c : contours) {
-                  Vertex3dList hole = createPolyFromContour (c);
-                  if (clockwise) {
-                     hole.reverse();
-                  }
-                  if (c.singleFaceArea < 0) {
-                     // if empty segments found, then assume hole has been
-                     // connected to the face, and so is no longer a hole
-                     if (!c.emptySegmentsMarked) {
-                        innerHoles.add (hole);
-                     }
-                  }
-                  else {
-                     if (!c.emptySegmentsMarked) {
-                        outerHoles.add (hole);
-                     }
-                  }
-               }
-               triangulateFace (
-                  triVtxs, face, r, clockwise,
-                  outerHoles, innerHoles, vertexMap);
-            }
-            else {
-               triangulateFace (
-                  triVtxs, face, r, clockwise,
-                  null, null, vertexMap);
-            }
-         }
+   /**
+    * Implements {@link #createCSGMesh(RegionType,RegionType)} using the
+    * engine based on winding levels ({@link CSGBuilder}). Only the meshes of
+    * the most recent intersection are used, not its contours.
+    */
+   private PolygonalMesh createCSGMeshNew (
+      RegionType regions0, RegionType regions1) {
+      clearCSGCounts();
+      long tp = CsgProfiler.start();
+      BVTree bvh0, bvh1;
+      myTreeType = myCSGBVTreeType;
+      try {
+         bvh0 = getBVTree (myMesh0);
+         bvh1 = (myMesh1 == myMesh0 ? bvh0 : getBVTree (myMesh1));
       }
-      for (int i=0; i<triVtxs.size(); i+=3) {
-         if (flipFaces) {
-            result.addFace (
-               triVtxs.get(i), triVtxs.get(i+2), triVtxs.get(i+1));
-         }
-         else {
-            result.addFace (
-               triVtxs.get(i), triVtxs.get(i+1), triVtxs.get(i+2));
-         }
+      finally {
+         myTreeType = BVTree.Type.DEFAULT;
       }
+      CsgProfiler.mark (CsgProfiler.Phase.BVH_BUILD, tp);
+      CSGBuilder csg = new CSGBuilder (
+         myMesh0, myMesh1, bvh0, bvh1, myPositionTol, myMaxLength,
+         myReconditionTol, reconditionTol());
+      csg.setDebug (csgCheck);
+      myLastCSG = csg;
+      return csg.compute (regions0, regions1);
    }
 
-   public PolygonalMesh createCSGMeshOld (ContactInfo cinfo) {
+   /**
+    * Sets the meshes and tolerances for a CSG operation with the new
+    * engine, which does not need contours.
+    */
+   private void setCSGMeshes (PolygonalMesh mesh0, PolygonalMesh mesh1) {
+      if (!mesh0.isTriangular() | !mesh1.isTriangular()) {
+         throw new RuntimeException ("collision with non-triangular mesh");
+      }
+      long tp = CsgProfiler.start();
+      myMesh0 = mesh0;
+      myMesh1 = mesh1;
+      double maxRadius =
+         Math.max(RenderableUtils.getRadius(mesh0),
+                  RenderableUtils.getRadius(mesh1));
+      myMaxLength = 2*maxRadius;
+      myPositionTol = DOUBLE_PREC*maxRadius;
+      myAreaTol = DOUBLE_PREC*maxRadius*maxRadius;
+      myContours = null;
+      CsgProfiler.mark (CsgProfiler.Phase.SETUP, tp);
+   }
 
-      if (cinfo.myMesh0 != myMesh0 ||
-          cinfo.myMesh1 != myMesh1 ||
-          cinfo.myContours != myContours) {
+   private PolygonalMesh createCSGMeshOld (
+      RegionType regions0, RegionType regions1) {
+      if (myContours == null) {
          throw new IllegalStateException (
-            "Meshes and/or contours contained in <code>cinfo</code> do not "+
-            "match the contours most recently produced by this intersector");
+            "No previous call was made to generate intersection contours");
       }
-      
-      PolygonalMesh csgMesh;      
+      clearCSGCounts();
+      long tp = CsgProfiler.start();
+      CsgBuilder bld = new CsgBuilder (myContours);
 
-      RegionType regions0 = cinfo.getRegionsType(0);
-      RegionType regions1 = cinfo.getRegionsType(1);     
-      if (cinfo.myContours.size() == 0) {
-         // what to do here depends on the operation
-         if (regions0 == RegionType.INSIDE && 
-             regions1 == RegionType.INSIDE) {
-            // intersection
-            if (isInside (myMesh0, myMesh1)) {
-               csgMesh = myMesh0.copy();
-            }
-            else if (isInside (myMesh1, myMesh0)) {
-               csgMesh = myMesh1.copy();
-            }
-            else {
-               csgMesh = new PolygonalMesh();
-            }
-         }
-         else if (regions0 == RegionType.OUTSIDE && 
-                  regions1 == RegionType.OUTSIDE) {
-            // union
-            csgMesh = myMesh0.copy();
-            csgMesh.addMesh (myMesh1, /*respectTransforms=*/true);
-         }
-         else if (regions0 == RegionType.OUTSIDE && 
-                  regions1 == RegionType.INSIDE) {
-            // difference mesh0 - mesh1
-            if (isInside (myMesh0, myMesh1)) {
-               csgMesh = new PolygonalMesh();
-            }
-            else {
-               csgMesh = new PolygonalMesh (myMesh0);
-               if (isInside (myMesh1, myMesh0)) {
-                  PolygonalMesh inside = myMesh1.copy();
-                  inside.flip();
-                  csgMesh.addMesh (inside, /*respectTransforms=*/true);
-               }              
-            }
-         }
-         else { // regions0 == INSIDE && regions1 == OUTSIDE
-            // difference mesh1 - mesh0
-            if (isInside (myMesh1, myMesh0)) {
-               csgMesh = new PolygonalMesh();
-            }
-            else {
-               csgMesh = new PolygonalMesh (myMesh1);
-               if (isInside (myMesh0, myMesh1)) {
-                  PolygonalMesh inside = myMesh0.copy();
-                  inside.flip();
-                  csgMesh.addMesh (inside, /*respectTransforms=*/true);
-               }
-            }            
-         }
-         return csgMesh;
-      }
-//      if (cinfo.myContours == null || cinfo.myContours.size() == 0) {
-//         return null;
-//      }
-      csgMesh = new PolygonalMesh();
-      
-      triangulationError = false;
-      // map from exiting vertices on either mesh to new intersection mesh
-      // vertices
-
-      // create the xips
-      for (EdgeInfo einfo : myEdgeInfos.values()) {
-         einfo.initializeXips();
-      }
-
-      // create the vertices
-      ArrayList<Vertex3d> contourVtxs = new ArrayList<Vertex3d>();
-      HashMap<Vertex3d,Vertex3d> vertexMap =
-         createCSGVertices (cinfo, contourVtxs);
-
-      for (Vertex3d vtx : vertexMap.values()) {
-         csgMesh.addVertex (vtx);
-      }
-      for (Vertex3d vtx : contourVtxs) {
-         csgMesh.addVertex (vtx);
-      }
-
-      if (printContours) {
-         for (IntersectionContour c : cinfo.myContours) {
-            System.out.println ("contour " + getContourIndex(c));
-            for (IntersectionPoint p : c) {
-               System.out.println (toString (p));
-            }
-         }
-      }
-
-      // create the faces. Allocate vertex space for faces based on the
-      // approximation that there are two triangles per vertex
-      ArrayList<Vertex3d> triVtxs =
-         new ArrayList<Vertex3d>(csgMesh.numVertices()*6);
-
-      HashMap<Face,ArrayList<IntersectionContour>> faceContourMap =
-         new LinkedHashMap<Face,ArrayList<IntersectionContour>>();
-
-      ArrayList<Vertex3dList> innerHoles = new ArrayList<Vertex3dList>();
-      ArrayList<Vertex3dList> outerHoles = new ArrayList<Vertex3dList>();
-
+      RegionType[] rtypes = new RegionType[] { regions0, regions1 };
       boolean clockwise0 = (regions0 == RegionType.OUTSIDE);
       boolean clockwise1 = (regions1 == RegionType.INSIDE);
+      boolean[] flip = new boolean[] {
+         regions1 != RegionType.NONE && !clockwise0 && !clockwise1,
+         regions0 != RegionType.NONE && clockwise0 && clockwise1 };
+
+      // subdivide the faces of each mesh
       for (int meshNum=0; meshNum<2; meshNum++) {
-         triVtxs.clear();
-         boolean clockwise = (meshNum==0 ? clockwise0 : clockwise1);
-         boolean flipFaces = 
-            ((meshNum == 1 && clockwise0 && clockwise1) ||
-             (meshNum == 0 && !clockwise0 && !clockwise1));
-         //System.out.println (
-         // "mesh "+meshNum+" numr="+cinfo.getPenetrationRegions(meshNum).size());
-         for (PenetrationRegion r : cinfo.getRegions(meshNum)) {
-            faceContourMap.clear();
-            for (IntersectionContour c : r.myContours) {
-               Face face = c.containingFace;
-               if (face != null) {
-                  ArrayList<IntersectionContour> contours =
-                     faceContourMap.get(face);
-                  if (contours == null) {
-                     contours = new ArrayList<IntersectionContour>();
-                     faceContourMap.put (face, contours);
-                  }
-                  contours.add (c);
-               }
-            }
-            for (Face face : r.myFaces) {
-               ArrayList<IntersectionContour> contours =
-                  faceContourMap.get(face);
-               if (contours != null) {
-                  innerHoles.clear();
-                  outerHoles.clear();
-                  for (IntersectionContour c : contours) {
-                     Vertex3dList hole = createPolyFromContour (c);
-                     if (clockwise) {
-                        hole.reverse();
-                     }
-                     if (c.singleFaceArea < 0) {
-                        // if empty segments found, then assume hole has been
-                        // connected to the face, and so is no longer a hole
-                        if (!c.emptySegmentsMarked) {
-                           innerHoles.add (hole);
-                        }
-                     }
-                     else {
-                        if (!c.emptySegmentsMarked) {
-                           outerHoles.add (hole);
-                        }
-                     }
-                  }
-                  triangulateFace (
-                     triVtxs, face, r, clockwise,
-                     outerHoles, innerHoles, vertexMap);
-               }
-               else {
-                  triangulateFace (
-                     triVtxs, face, r, clockwise,
-                     null, null, vertexMap);
-               }
+         if (rtypes[meshNum] == RegionType.NONE) {
+            continue;
+         }
+         PolygonalMesh mesh = getMesh (meshNum);
+         bld.findFaceCuts (myContours, mesh);
+         if (myUncrossMips) {
+            uncrossEdgeMips (mesh, bld);
+         }
+         tp = CsgProfiler.mark (CsgProfiler.Phase.FACE_CUTS, tp);
+         LongHashMap<CsgRegion> pieceMap = new LongHashMap<>();
+         boolean[] isCut = findCutFaces (mesh, bld);
+         for (Face face : mesh.getFaces()) {
+            if (isCut[face.getIndex()]) {
+               subdivideFace (face, meshNum, bld, pieceMap);
             }
          }
-         for (int i=0; i<triVtxs.size(); i+=3) {
-            if (flipFaces) {
-               csgMesh.addFace (
-                  triVtxs.get(i), triVtxs.get(i+2), triVtxs.get(i+1));
+         addUncutPatches (mesh, meshNum, isCut, bld, pieceMap);
+         tp = CsgProfiler.mark (CsgProfiler.Phase.SUBDIVIDE, tp);
+      }
+      int[] flips = solveLabels (bld);
+      ArrayList<ArrayList<CsgRegion>> keptRegions = new ArrayList<>();
+      for (int meshNum=0; meshNum<2; meshNum++) {
+         keptRegions.add (new ArrayList<>());
+      }
+      for (CsgRegion r : bld.myRegions) {
+         int leftLabel = (r.meshNum == 0 ? 1 : 0);
+         if (r.innerOf != null) {
+            // set floating loop direction
+            CsgLoop loop = r.innerOf;
+            if (r.label == loop.parent.label) {
+               csgLabelConflicts++;
+            }
+            if (r.label == (leftLabel ^ flips[loop.contourIdx])) {
+               loop.innerCycle = loop.fwd;
+               loop.holeCycle = reversed (loop.fwd);
             }
             else {
-               csgMesh.addFace (
-                  triVtxs.get(i), triVtxs.get(i+1), triVtxs.get(i+2));
+               loop.innerCycle = reversed (loop.fwd);
+               loop.holeCycle = loop.fwd;
+            }
+            r.outer = loop.innerCycle;
+         }
+         int keep = (rtypes[r.meshNum] == RegionType.INSIDE ? 1 : 0);
+         if (r.label == keep) {
+            keptRegions.get(r.meshNum).add (r);
+         }
+      }
+      tp = CsgProfiler.mark (CsgProfiler.Phase.LABELS, tp);
+      // collect edges of kept regions, so that triangulation can avoid
+      // creating duplicates
+      int nkept = keptRegions.get(0).size() + keptRegions.get(1).size();
+      bld.myEdgeSet = new LongHashSet (3*nkept); // edges incl. triangulation
+      Polygon3dTriangulator triangulator = new Polygon3dTriangulator();
+      triangulator.setEdgeSet (bld.myEdgeSet);
+      triangulator.setTolerance (100*myPositionTol);
+      triangulator.setPreferZeroBridges (false);
+      triangulator.setImproveTriangles (CSGBuilder.csgFlip);
+      for (ArrayList<CsgRegion> kept : keptRegions) {
+         for (CsgRegion r : kept) {
+            if (r.patchFaces != null) {
+               // patch edges have no mips, and so cannot coincide with
+               // diagonals created by triangulating other regions
+               continue;
+            }
+            triangulator.addLoopEdges (r.outer);
+            if (r.loopHoles != null) {
+               for (CsgLoop loop : r.loopHoles) {
+                  triangulator.addLoopEdges (loop.holeCycle);
+               }
+            }
+            if (r.fixedHoles != null) {
+               for (int[] hole : r.fixedHoles) {
+                  triangulator.addLoopEdges (hole);
+               }
             }
          }
       }
+      tp = CsgProfiler.mark (CsgProfiler.Phase.EDGE_SET, tp);
+      // triangulate
+      ArrayList<int[]> tris = new ArrayList<>();
+      for (int meshNum=0; meshNum<2; meshNum++) {
+         int oldSize = tris.size();
+         for (CsgRegion r : keptRegions.get(meshNum)) {
+            if (r.patchFaces != null) {
+               for (Face face : r.patchFaces) {
+                  tris.add (faceVertexIds (face, meshNum, bld));
+               }
+            }
+            else {
+               triangulateRegion (tris, r, triangulator, bld.myPos);
+            }
+         }
+         if (flip[meshNum]) {
+            for (int k=oldSize; k<tris.size(); k++) {
+               int[] tri = tris.get(k);
+               int tmp = tri[1]; tri[1] = tri[2]; tri[2] = tmp;
+            }
+         }
+      }
+      csgEarFallbacks += triangulator.numFallbackEars();
+      csgDuplicateEdges += triangulator.numDuplicateEdges();
+      tp = CsgProfiler.mark (CsgProfiler.Phase.TRIANGULATE, tp);
+      // vertices on the contours (mips), used to localize reconditioning
+      int numMeshVtxs = bld.myNumVtxs0 + getMesh(1).numVertices();
+      boolean[] isMip = new boolean[bld.myPos.length];
+      for (int gid=numMeshVtxs; gid<isMip.length; gid++) {
+         isMip[gid] = true;
+      }
+      ManifoldMeshBuilder builder = CSGBuilder.createMeshBuilder (
+         myPositionTol, myReconditionTol, reconditionTol());
+      builder.setRepairTopology (false);
+      PolygonalMesh csgMesh = builder.build (bld.myPos, tris, isMip);
+      csgWeldFallbacks += builder.numWeldFallbacks();
+      csgReconRemainingBad = builder.numRemainingBad();
+      csgSheetClusters = builder.numSheetClusters();
       return csgMesh;
    }
+
+
+   /**
+    * Triangulates a region, using a {@link Polygon3dTriangulator} whose
+    * edge set and counters are those of the current CSG operation.
+    */
+   private void triangulateRegion (
+      ArrayList<int[]> tris, CsgRegion r, Polygon3dTriangulator tri,
+      Point3d[] pos) {
+
+      ArrayList<int[]> holes = new ArrayList<>();
+      if (r.loopHoles != null) {
+         for (CsgLoop loop : r.loopHoles) {
+            holes.add (loop.holeCycle);
+         }
+      }
+      if (r.fixedHoles != null) {
+         holes.addAll (r.fixedHoles);
+      }
+      tri.triangulate (
+         tris, pos, r.outer, holes,
+         new FaceFrame (r.face.getWorldNormal()).TPW);
+   }
+
+   /**
+    * Returns the signed area of a cycle of vertices, projected into a face
+    * frame.
+    */
+   private static double signedArea (
+      int[] p, FaceFrame frame, Point3d[] pos) {
+      double a = 0;
+      for (int k=0; k<p.length; k++) {
+         Point3d p0 = pos[p[k]], p1 = pos[p[(k+1)%p.length]];
+         a += frame.x(p0)*frame.y(p1)-frame.x(p1)*frame.y(p0);
+      }
+      return a/2;
+   }
+
+
+
 
    static int numCoincidentPnts = 0;
    //static int maxCoincidentMips = 0;
@@ -2226,62 +3279,6 @@ public class SurfaceMeshIntersector {
       while (he != he0);
    }
 
-   private void printFaceXips (Face face) {
-      HalfEdge he0 = face.firstHalfEdge();
-      HalfEdge he = he0;
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (mesh == myMesh0 ? 0 : 1);
-      do {
-         EdgeInfo einfo = myEdgeInfos.get(he.getPrimary());
-         System.out.println (
-            "  " + he.vertexStr() +
-            " " + (he == he.getPrimary() ?  ">" : "<"));
-         NumberFormat fmt = new NumberFormat ("%3d");
-         if (einfo != null) {
-            for (int k=0; k<einfo.numXips(); k++) {
-               IntersectionPoint p = einfo.getXip(k, he, /*clockwise=*/false);
-               char[] desc = new char[] {' ', ' ', ' '};
-               int emptyMark = p.getEmptyMark (meshNum);
-               if (p.findSegmentFace (mesh) == face) {
-                  if (he.getPrimary() == p.edge) {
-                     desc[0] = 'E';
-                  }
-                  if ((emptyMark & IntersectionPoint.EMPTY_PROJECTED) != 0) {
-                     desc[1] = 'P';
-                  }
-                  if ((emptyMark & IntersectionPoint.EMPTY_BEGIN) != 0) {
-                     desc[2] = 'B';
-                  }
-                  else if ((emptyMark & IntersectionPoint.EMPTY_END) != 0) {
-                     desc[2] = 'E';
-                  }
-               }
-               else {
-                  if (he.getPrimary() == p.edge) {
-                     desc[0] = 'X';
-                  }
-                  if ((emptyMark & IntersectionPoint.EMPTY_PROJECTED) != 0) {
-                     desc[1] = 'O';
-                  }
-                  if ((emptyMark & IntersectionPoint.EMPTY_BEGIN) != 0) {
-                     desc[2] = 'B';
-                  }
-                  else if ((emptyMark & IntersectionPoint.EMPTY_END) != 0) {
-                     desc[2] = 'E';
-                  }
-               }
-               System.out.println (
-                  "   " + fmt.format(p.contourIndex) + 
-                  " " + p.toString("%12.8f") +
-                  " " + getContourIndex(p.contour) + 
-                  " " + new String(desc) + 
-                  " " + (p.isCoincident() ? "C" : " "));
-            }
-         }
-         he = he.getNext();
-      }
-      while (he != he0);
-   }
 
    int[] findCoincidentBounds (
       IntersectionPoint p, EdgeInfo einfo) {
@@ -2314,27 +3311,6 @@ public class SurfaceMeshIntersector {
       }
    }
 
-   private int coincidentDirection (
-      IntersectionPoint p0, IntersectionPoint p1, boolean debug) {
-
-      int convex = commonEdgeConvexityTest (p0, p1, debug);
-      if (convex == -1) {
-         convex = commonVertexConvexityTest (p0, p1, debug);
-      }
-      if (convex != -1) {
-         if (convex == 1) {
-            // convex
-            return p0.headInsideFace() ? 1 : -1;
-         }
-         else {
-            // not convex
-            return p0.headInsideFace() ? -1 : 1;
-         }
-      }
-      else {
-         return distanceDirectionTest (p0, p1, debug);
-      }
-   }
 
     /**
     * Sorts the coincident points associated with p. All coincident points
@@ -2373,14 +3349,16 @@ public class SurfaceMeshIntersector {
       int numc = lohi[1]-lohi[0]+1;
       int lo = lohi[0];
       IntersectionPoint[] points = new IntersectionPoint[numc];
-
       if (numc == 2) {
          points[0] = einfo.getMip(lo);
          points[1] = einfo.getMip(lo+1);
       }
       else {
          int cnt = 1;
-         for (IntersectionPoint prev = p.prev(); prev!=null; prev = prev.prev()) {
+         // stop at p, since a closed contour may lie entirely within
+         // myPositionTol of it
+         for (IntersectionPoint prev = p.prev(); prev!=null && prev!=p;
+              prev = prev.prev()) {
             if (prev.primaryCoincident == p.primaryCoincident) {
                plo = prev;
                cnt++;
@@ -2394,7 +3372,10 @@ public class SurfaceMeshIntersector {
             System.out.println ("plo=" + plo.contourIndex);
          }
          IntersectionPoint phi = p;
-         for (IntersectionPoint next = p.next(); next!=null; next = next.next()) {
+         // also stop at plo, so that points of a closed contour are not
+         // counted twice
+         for (IntersectionPoint next = p.next();
+              next!=null && next!=p && next!=plo; next = next.next()) {
             if (next.primaryCoincident == p.primaryCoincident) {
                phi = next;
                cnt++;
@@ -2407,7 +3388,8 @@ public class SurfaceMeshIntersector {
          if (debug) {
             System.out.println ("phi=" + phi.contourIndex);
          }
-         if (cnt != numc) {
+         // cnt < numc is handled below by keeping the current edge order
+         if (debug && cnt != numc) {
             System.out.println (
                "ERROR: cnt=" + cnt + " lohi=["+lohi[0]+","+lohi[1]+"]");
             if (false) {
@@ -2435,6 +3417,19 @@ public class SurfaceMeshIntersector {
          }
       }
 
+      for (int k=0; k<numc; k++) {
+         if (points[k] == null) {
+            // Not all coincident points were found along the contour, so
+            // the convexity tests cannot be applied. Keep the current edge
+            // order; when building CSG meshes with createCSGMesh, the order
+            // is subsequently corrected combinatorially by uncrossEdgeMips.
+            for (int j=0; j<numc; j++) {
+               einfo.getMip(lo+j).primaryCoincident =
+                  IntersectionPoint.COINCIDENT;
+            }
+            return;
+         }
+      }
       int direction = 0;
       for (int i=0; i<numc-1; i++) {
          int res = commonEdgeConvexityTest (points[i], points[i+1], debug);
@@ -2551,19 +3546,39 @@ public class SurfaceMeshIntersector {
       myFaceCalcs0 = new FaceCalculator[myMesh0.numFaces()];
       myFaceCalcs1 = new FaceCalculator[myMesh1.numFaces()];
 
+      myWorldCoords0 = worldCoords (myMesh0);
+      myFaceVtxs0 = faceVertexOffsets (myMesh0);
+      if (myMesh1 == myMesh0) {
+         myWorldCoords1 = myWorldCoords0;
+         myFaceVtxs1 = myFaceVtxs0;
+      }
+      else {
+         myWorldCoords1 = worldCoords (myMesh1);
+         myFaceVtxs1 = faceVertexOffsets (myMesh1);
+      }
       for (int i = 0; i < nodes0.size(); i++) {
          BVNode node0 = nodes0.get (i);
          BVNode node1 = nodes1.get (i);
+         Boundable[] elems0 = node0.getElements();
+         Boundable[] elems1 = node1.getElements();
+         // mark face pairs that may intersect; most leaf pairs have none
+         if (!markCandidateFacePairs (elems0, elems1)) {
+            continue;
+         }
          int nc = findIntersectionContours (
-            contours, node1.getElements(), node0.getElements(),
-            /*edgeOnMesh0=*/true);
+            contours, elems1, elems0, /*edgeOnMesh0=*/true, myPairMask, true);
          // Find and add new contours.  next line is probably unnecessary if
          // mesh0 == mesh1.
          if (nc == 0) {
             findIntersectionContours (
-               contours, node0.getElements(), node1.getElements(),
-               /*edgeOnMesh0=*/false);
+               contours, elems0, elems1, /*edgeOnMesh0=*/false,
+               myPairMask, false);
          }
+      }
+      myWorldCoords0 = myWorldCoords1 = null;
+      myFaceVtxs0 = myFaceVtxs1 = null;
+      if (myRemoveDegenerateContours) {
+         removeDegenerateContours (contours);
       }
       myContours = contours; // myContours is used for debugging
       // make each contour counterClockwise with respect to mesh0
@@ -2590,6 +3605,93 @@ public class SurfaceMeshIntersector {
    }
 
    /**
+    * Returns {@code true} if a contour is degenerate, meaning that it is
+    * closed and all its points lie within the position tolerance of a single
+    * line (which includes the case where all points are coincident). Such
+    * contours arise when the meshes merely touch, such as when a vertex of
+    * one mesh coincides with a vertex of the other, or when edges of the two
+    * meshes are collinear and overlap. A degenerate contour encloses no area
+    * on either mesh.
+    */
+   boolean isDegenerateContour (IntersectionContour c) {
+      if (!c.isClosed() || c.size() == 0) {
+         return false;
+      }
+      // find the point farthest from the first point
+      Point3d p0 = c.get(0);
+      Point3d pfar = p0;
+      double dmax = 0;
+      for (IntersectionPoint p : c) {
+         double d = p.distance (p0);
+         if (d > dmax) {
+            dmax = d;
+            pfar = p;
+         }
+      }
+      if (dmax <= myPositionTol) {
+         return true;
+      }
+      // check that all points lie within tolerance of the line through
+      // p0 and pfar
+      Vector3d u = new Vector3d();
+      Vector3d r = new Vector3d();
+      Vector3d x = new Vector3d();
+      u.sub (pfar, p0);
+      u.scale (1/dmax);
+      for (IntersectionPoint p : c) {
+         r.sub (p, p0);
+         x.cross (u, r);
+         if (x.norm() > myPositionTol) {
+            return false;
+         }
+      }
+      return true;
+   }
+
+   /**
+    * Removes degenerate contours (as determined by {@link
+    * #isDegenerateContour}) from a list of contours, along with the internal
+    * edge data for their intersection points. Such contours enclose no area,
+    * but their presence can otherwise result in inconsistent penetration
+    * regions or CSG meshes, since the tolerance-based geometric tests used
+    * for these can disagree with the topology implied by the contours. A
+    * contour is not removed if any of its points is coincident with a point
+    * of another contour.
+    */
+   void removeDegenerateContours (ArrayList<IntersectionContour> contours) {
+      Iterator<IntersectionContour> it = contours.iterator();
+      while (it.hasNext()) {
+         IntersectionContour c = it.next();
+         if (isDegenerateContour (c) && !hasCoincidentWithOtherContour (c)) {
+            for (IntersectionPoint mip : c) {
+               removeContourPoint (mip);
+            }
+            it.remove();
+         }
+      }
+   }
+
+   /**
+    * Returns {@code true} if any point of {@code c} is coincident with a
+    * point belonging to a different contour.
+    */
+   private boolean hasCoincidentWithOtherContour (IntersectionContour c) {
+      for (IntersectionPoint mip : c) {
+         if (mip.isCoincident()) {
+            EdgeInfo einfo = myEdgeInfos.get (mip.edge);
+            for (int i=0; i<einfo.numMips(); i++) {
+               IntersectionPoint p = einfo.getMip(i);
+               if (p.contour != c &&
+                   p.primaryCoincident == mip.primaryCoincident) {
+                  return true;
+               }
+            }
+         }
+      }
+      return false;
+   }
+
+   /**
     * Look for intersecting triangles in elems0 and elems1. If a new
     * intersection is found, use this as the starting point for tracing a new
     * intersection contour.
@@ -2597,27 +3699,138 @@ public class SurfaceMeshIntersector {
    public int findIntersectionContours (
       ArrayList<IntersectionContour> contours, 
       Boundable[] elems0, Boundable[] elems1, boolean edgeOnMesh0) {
+      return findIntersectionContours (
+         contours, elems0, elems1, edgeOnMesh0, null, false);
+   }
+
+   // mask of face pairs that may intersect, indexed by i0*elems1.length+i1
+   // for leaf elements elems0 and elems1 (from mesh0 and mesh1)
+   private boolean[] myPairMask = new boolean[16];
+
+   /**
+    * Sets myPairMask to indicate which face pairs in the leaf element arrays
+    * elems0 and elems1 may intersect, by excluding pairs whose bounding boxes
+    * are strictly disjoint, or where either face lies definitely on one side
+    * of the other's plane. Returns false if no pair may intersect. The plane
+    * test uses the same arithmetic as intersectEdgeFace(), and the box test
+    * is exact, so exclusion does not change the results.
+    */
+   private boolean markCandidateFacePairs (
+      Boundable[] elems0, Boundable[] elems1) {
+      int n0 = elems0.length;
+      int n1 = elems1.length;
+      if (myPairMask.length < n0*n1) {
+         myPairMask = new boolean[n0*n1];
+      }
+      boolean any = false;
+      for (int i0=0; i0<n0; i0++) {
+         int k0 = -1;
+         if (elems0[i0] instanceof Face) {
+            k0 = 3*((Face)elems0[i0]).getIndex();
+         }
+         for (int i1=0; i1<n1; i1++) {
+            boolean may = true;
+            if (k0 != -1 && elems1[i1] instanceof Face) {
+               int k1 = 3*((Face)elems1[i1]).getIndex();
+               int[] fv0 = myFaceVtxs0;
+               int[] fv1 = myFaceVtxs1;
+               double[] c0 = myWorldCoords0;
+               double[] c1 = myWorldCoords1;
+               may = (!RobustPreds.triangleBoxesDisjoint (
+                         c0, fv0[k0], fv0[k0+1], fv0[k0+2],
+                         c1, fv1[k1], fv1[k1+1], fv1[k1+2]) &&
+                      !RobustPreds.triangleOnOneSideFast (
+                         c0, fv0[k0], fv0[k0+1], fv0[k0+2],
+                         c1, fv1[k1], fv1[k1+1], fv1[k1+2], myMaxLength) &&
+                      !RobustPreds.triangleOnOneSideFast (
+                         c1, fv1[k1], fv1[k1+1], fv1[k1+2],
+                         c0, fv0[k0], fv0[k0+1], fv0[k0+2], myMaxLength));
+            }
+            myPairMask[i0*n1+i1] = may;
+            any |= may;
+         }
+      }
+      return any;
+   }
+
+   // world coordinates of mesh vertices, and coordinate offsets of face
+   // vertices, used for the face pair tests in markCandidateFacePairs
+   private double[] myWorldCoords0;
+   private double[] myWorldCoords1;
+   private int[] myFaceVtxs0;
+   private int[] myFaceVtxs1;
+
+   /**
+    * Returns the world coordinates of the vertices of a mesh, computed as by
+    * Vertex3d.getWorldPoint().
+    */
+   private static double[] worldCoords (PolygonalMesh mesh) {
+      double[] coords = new double[3*mesh.numVertices()];
+      int k = 0;
+      for (Vertex3d v : mesh.getVertices()) {
+         Point3d p = v.getWorldPoint();
+         coords[k++] = p.x;
+         coords[k++] = p.y;
+         coords[k++] = p.z;
+      }
+      return coords;
+   }
+
+   /**
+    * Returns the coordinate offsets of the vertices of each face of a
+    * triangular mesh, in the order of its half-edges starting at the tail of
+    * he0.
+    */
+   private static int[] faceVertexOffsets (PolygonalMesh mesh) {
+      int[] offs = new int[3*mesh.numFaces()];
+      int k = 0;
+      for (Face f : mesh.getFaces()) {
+         HalfEdge he = f.firstHalfEdge();
+         offs[k++] = 3*he.getTail().getIndex();
+         offs[k++] = 3*he.getHead().getIndex();
+         offs[k++] = 3*he.getNext().getHead().getIndex();
+      }
+      return offs;
+   }
+
+   /**
+    * Implements findIntersectionContours. If mask is non-null, an edge of
+    * elems1[i1] is tested against elems0[i0] only if the mask entry for the
+    * pair is set, where the entry index is i0*elems1.length+i1, or
+    * i1*elems0.length+i0 if transposed is true.
+    */
+   private int findIntersectionContours (
+      ArrayList<IntersectionContour> contours, 
+      Boundable[] elems0, Boundable[] elems1, boolean edgeOnMesh0,
+      boolean[] mask, boolean transposed) {
 
       int nfound = 0;
+      int n0 = elems0.length;
+      int n1 = elems1.length;
       EdgeFacePair edgeFacePair = new EdgeFacePair();
-      for (Boundable elem1 : elems1) {
+      for (int i1=0; i1<n1; i1++) {
+         Boundable elem1 = elems1[i1];
          if (elem1 instanceof Face) {
             Face f1 = (Face)elem1;
             HalfEdge he0 = f1.firstHalfEdge();
             HalfEdge he = he0;
             do {
                if (he.isPrimary()) {
-                  for (Boundable elem0 : elems0) {
+                  for (int i0=0; i0<n0; i0++) {
+                     Boundable elem0 = elems0[i0];
+                     if (mask != null &&
+                         !mask[transposed ? i1*n0+i0 : i0*n1+i1]) {
+                        continue;
+                     }
                      if (elem0 instanceof Face) {
                         Face f0 = (Face)elem0;
-                        edgeFacePair.set (he, f0);
-                        // check edgeFaceIntersections to see if this edge/face
-                        // pair is already accounted for
-                        if (myEdgeFaceIntersections.get (edgeFacePair) == null) {
-                           //if (robustIntersectionWithFace (
-                           //     he, f0, myWorkPoint, edgeOnMesh0)) {
-                           if (intersectEdgeFace (
-                              he.getPrimary(), f0, myWorkPoint, edgeOnMesh0)) {
+                        // test first, since nearly all pairs miss; then
+                        // check edgeFaceIntersections to see if this
+                        // edge/face pair is already accounted for
+                        if (intersectEdgeFace (
+                               he, f0, myWorkPoint, edgeOnMesh0)) {
+                           edgeFacePair.set (he, f0);
+                           if (myEdgeFaceIntersections.get (edgeFacePair) == null) {
                               IntersectionContour c =
                                  findIntersectionContour (he, f0, edgeOnMesh0);
                               if (c != null) {
@@ -2755,7 +3968,6 @@ public class SurfaceMeshIntersector {
       while (edgeFace != null && contour.isContinuable);
    }
 
-   long tot = 0;
 
 //   private boolean circledAround (
 //      IntersectionPoint mip, IntersectionPoint lastAdded) {
@@ -2802,11 +4014,8 @@ public class SurfaceMeshIntersector {
             q = -1;
          }
          else {
-            long t0 = System.nanoTime();
             q = RobustPreds.closestIntersection (
                mip.face, mip.edge, mdata.pnt.face);
-            long t1 = System.nanoTime();
-            tot += (t1-t0);
             numClosestIntersectionCalls++;
          }
          if (q == 0) {
@@ -2834,7 +4043,6 @@ public class SurfaceMeshIntersector {
          //printFaceMips (mip.edge.getFace());
       }
    }
-
 
 
    private HalfEdge findEdgeForVertex (Face face, Vertex3d vtx) {
@@ -2927,74 +4135,6 @@ public class SurfaceMeshIntersector {
          }
       }
    }
-
-   private int distanceDirectionTest (
-      IntersectionPoint p0, IntersectionPoint p1, boolean debug) {
-
-      Point3d head = new Point3d();
-      Point3d tail = new Point3d();
-      p0.edge.getHead().getWorldPoint (head);
-      p0.edge.getTail().getWorldPoint (tail);
-
-      double distHeadFace0 = distanceToFace (head, p0.face, debug);
-      double distTailFace0 = distanceToFace (tail, p0.face, debug);
-      double distHeadFace1 = distanceToFace (head, p1.face, debug);
-      double distTailFace1 = distanceToFace (tail, p1.face, debug);
-
-      if (debug) {
-         System.out.println (
-            " faces: " + p0.face.getIndex() + " " + p1.face.getIndex());
-         System.out.println (
-            " distances: head0=" + distHeadFace0 + " head1=" + distHeadFace1 +
-            " tail0=" + distTailFace0 + " tail1=" + distTailFace1);
-      }
-      
-
-      if (Math.abs(distHeadFace0-distHeadFace1) >
-          Math.abs(distTailFace0-distTailFace1)) {
-         // head has largest distance differential, so base decision on it
-         if (distHeadFace0 < distHeadFace1) {
-            // head is closer to face0
-            if (debug) {
-               System.out.println (
-                  "DistanceDirection "+p0.edge.faceStr()+
-                  ": face distance head closer to face0 "+p0.face.getIndex());
-            }
-            return -1;
-         }
-         else {
-            // head is closer to face1
-            if (debug) {
-               System.out.println (
-                  "DistanceDirection "+p0.edge.faceStr()+
-                  ": face distance head closer to face1 "+p1.face.getIndex());
-            }
-            return 1;
-         }
-      }
-      else {
-         // tail has largest distance differential, so base decision on it
-         if (distTailFace0 < distTailFace1) {
-            // tail is closer to face0
-            if (debug) {
-               System.out.println (
-                  "DistanceDirection "+p0.edge.faceStr()+
-                  ": face distance tail closer to face0 "+p0.face.getIndex());
-            }
-            return 1;
-         }
-         else {
-            // tail is closer to face1
-            if (debug) {
-               System.out.println (
-                  "DistanceDirection "+p0.edge.faceStr()+
-                  ": face distance tail closer to face1 "+p1.face.getIndex());
-            }
-            return -1;
-         }
-      }
-   }
-
 
 
    /**
@@ -3360,10 +4500,6 @@ public class SurfaceMeshIntersector {
 
       boolean debug = false;
 
-      boolean isDebugging (Face face) {
-         return (face.getIndex() == fcalcDebugIdx &&
-                 fcalcDebugMesh0 == (face.getMesh() == myMesh0));
-      }      
 
       boolean myClockwise;
 
@@ -3523,279 +4659,7 @@ public class SurfaceMeshIntersector {
          }
       }
       
-      double edgeDistance (Point3d p, EdgeInfo einfo) {
-         double a;
-         switch (myPlane) {
-            case YZ: {
-               double ry = p.y - einfo.myTail.y;
-               double rz = p.z - einfo.myTail.z;
-               a = einfo.myUdir.y*rz - einfo.myUdir.z*ry;
-               break;
-            }
-            case ZX: {
-               double rz = p.z - einfo.myTail.z;
-               double rx = p.x - einfo.myTail.x;
-               a = einfo.myUdir.z*rx - einfo.myUdir.x*rz;
-               break;
-            }
-            case XY: {
-               double rx = p.x - einfo.myTail.x;
-               double ry = p.y - einfo.myTail.y;
-               a = einfo.myUdir.x*ry - einfo.myUdir.y*rx;
-               break;
-            }
-            default: {
-               throw new InternalErrorException (
-                  "Plane has not been initialized");
-            }
-         }
-         return Math.abs(a*myInvNrmMax);
-      }
       
-      HalfEdge nearestBoundingEdge (IntersectionPoint p) {
-
-         double nearestDist = edgeDistance (p, myEdgeInfo0);
-         HalfEdge nearestEdge = myHe0;
-         double d = edgeDistance (p, myEdgeInfo1);
-         if (d < nearestDist) {
-            nearestDist = d;
-            nearestEdge = myHe1;
-         }
-         d = edgeDistance (p, myEdgeInfo2);
-         if (d < nearestDist) {
-            nearestDist = d;
-            nearestEdge = myHe2;
-         }
-         return nearestEdge;
-      }
-
-      boolean onEdge (IntersectionPoint p, HalfEdge edge) {
-         return edgeDistance (p, getLocalEdgeInfo (edge)) < myPositionTol;
-      }
-
-      boolean onEdge (IntersectionPoint p, EdgeInfo einfo) {
-         return edgeDistance (p, einfo) < myPositionTol;
-      }
-
-      HalfEdge findNearEdge (IntersectionPoint p) {
-
-         double nearDist = myPositionTol;
-         HalfEdge nearEdge = null;
-
-         double d = edgeDistance (p, myEdgeInfo0);
-         if (d <= myPositionTol) {
-            nearDist = d;
-            nearEdge = myHe0;
-         }
-         d = edgeDistance (p, myEdgeInfo1);
-         if ((nearEdge == null && d < myPositionTol) || (d < nearDist)) {
-            nearDist = d;
-            nearEdge = myHe1;
-         }
-         d = edgeDistance (p, myEdgeInfo2);
-         if ((nearEdge == null && d < myPositionTol) || (d < nearDist)) {
-            nearDist = d;
-            nearEdge = myHe2;
-         }
-         return nearEdge;
-      }
-
-      EdgeInfo getLocalEdgeInfo (HalfEdge edge) {
-         if (edge == myHe0) {
-            return myEdgeInfo0;
-         }
-         else if (edge == myHe1) {
-            return myEdgeInfo1;
-         }
-         else { // (edge == myHe2) 
-            return myEdgeInfo2;
-         }
-      }
-
-      double dotEdge (Vector3d vec, HalfEdge edge) {
-         return getLocalEdgeInfo(edge).dot (vec, edge);
-      }
-
-      HalfEdge followingBoundary (
-         IntersectionPoint p0, IntersectionPoint p1,
-         HalfEdge lastEdge, boolean clockwise) {
-
-         Vector3d d10 = new Vector3d();
-         HalfEdge curEdge;
-         if (onEdge (p1, lastEdge)) {
-            d10.sub (p1, p0);
-            if (getLocalEdgeInfo(lastEdge).dot (d10, lastEdge, clockwise) < 0) {
-               return lastEdge;
-            }
-         }
-         else if ((curEdge = findNearEdge (p1)) != null) {
-            d10.sub (p1, p0);
-            if (getLocalEdgeInfo(curEdge).dot (d10, curEdge, clockwise) < 0) {
-               return curEdge;
-            }
-         }
-         return null;
-      }
-
-      boolean projectsToEdge (
-         IntersectionPoint p, HalfEdge edge, 
-         double se, double sx, double posTol) {
-         if (nearestBoundingEdge(p) == edge) {
-            double s = edgeProjection (edge, p);
-            return (s > se+posTol && s < sx-posTol);
-         }
-         else {
-            return false;
-         }
-      }
-
-      double edgeProjection (HalfEdge edge, IntersectionPoint p) {
-         
-         Vector3d tmp = new Vector3d();
-         double s;
-         if (edge == myHe0) { 
-            s = myEdgeInfo0.project (p, myHe0, !myClockwise);
-         }
-         else if (edge == myHe1) { 
-            s = myEdgeInfo1.project (p, myHe1, !myClockwise);
-         }
-         else {
-            s = myEdgeInfo2.project (p, myHe2, !myClockwise);
-         }
-         return s;
-      }
-
-      double edgeLength (HalfEdge edge) {
-         if (edge == myHe0) { 
-            return myEdgeInfo0.myUlen;
-         }
-         else if (edge == myHe1) { 
-            return myEdgeInfo1.myUlen;
-         }
-         else {
-            return myEdgeInfo2.myUlen;
-         }         
-      }
-
-      IntersectionPoint findNearestEnteringXip (
-         HalfEdge edge, PenetrationRegion region, double posTol) {
-
-         PolygonalMesh mesh = (PolygonalMesh)myFace.getMesh();
-
-         if (debug) {
-            System.out.println (
-               "  finding enter for "+edge.vertexStr()+
-               " clockwise="+myClockwise);
-         }
-
-         // start with current edge; see if there is an entering point all the
-         // way at the end
-         EdgeInfo einfo =
-            myEdgeInfos.get(edge.getPrimary());
-
-         if (einfo != null) {
-            boolean nearestToTail = myClockwise;
-            IntersectionPoint efound = null;
-            if (edge != edge.getPrimary()) {
-               nearestToTail = !nearestToTail;
-            }
-            if (nearestToTail) {
-               for (int k=0; k<einfo.numXips(); k++) {
-                  IntersectionPoint mip = einfo.getXip(k);
-                  if (edgeProjection (edge, mip) > posTol) {
-                     break;
-                  }
-                  if (mip.findSegmentFace (mesh) == myFace) {
-                     efound = mip;
-                  }
-               }
-            }
-            else {
-               for (int k=einfo.numXips()-1; k>=0; k--) {
-                  IntersectionPoint mip = einfo.getXip(k);
-                  if (edgeProjection (edge, mip) > posTol) {
-                     break;
-                  }
-                  if (mip.findSegmentFace (mesh) == myFace) {
-                     efound = mip;
-                  }
-               }
-            }
-            if (efound != null) {
-               return efound;
-            }
-         }
-
-         // try going back along the edges
-         HalfEdge emptyEdge = edge;
-         for (int i=0; i<3; i++) {
-            // note the the edge corresponding to i==2 will be myHe0.
-            // should we check projection?
-            emptyEdge = getNextEdge (emptyEdge, myClockwise);
-            einfo = myEdgeInfos.get(emptyEdge.getPrimary());
-            if (einfo != null && einfo.numXips() > 0) {
-               boolean nearestToTail = !myClockwise;
-               if (emptyEdge != emptyEdge.getPrimary()) {
-                  nearestToTail = !nearestToTail;
-               }
-               IntersectionPoint mip =
-                  nearestToTail ? einfo.getXip(0) : einfo.getXip(einfo.numXips()-1);
-               if (mip.findSegmentFace (mesh) == myFace) {
-                  if (debug) {
-                     System.out.println ("  found mip " + mip.contourIndex);
-                  }
-                  return mip;
-               }
-               else {
-                  if (debug) {
-                     System.out.println (
-                        "  no mip found");
-                  }
-                  return null;
-               }
-            }
-         }
-
-         // see if the region has a nested contour completely inside the face
-         double ulen = edgeLength (edge);
-         for (IntersectionContour c : region.myContours) {
-            if (c.containingFace == myFace && c.singleFaceArea < 0) {
-               // the inside contour proceeds around the inner boundary of the
-               // face in a direction opposite to that indicated by clockwise
-               IntersectionPoint emip0 = c.get(0);
-               IntersectionPoint emip = emip0;
-               IntersectionPoint efound = null;
-               // search forwards until we find a mip that projects to the edge
-               do {
-                  if (projectsToEdge (emip, edge, 0, ulen, posTol)) {
-                     efound = emip;
-                     break;
-                  }
-                  emip = emip.next();
-               }
-               while (emip != emip0);
-               if (efound != null) {
-                  // if we do find a mip that projects to the edge, search
-                  // backwards until we find one that doesn't. That's the
-                  // entering point
-                  emip0 = efound;
-                  emip = emip0;
-                  do {
-                     emip = emip.prev();
-                     if (!projectsToEdge (emip, edge, 0, ulen, posTol)) {
-                        return emip;
-                     }
-                  }
-                  while (emip != emip0);              
-                  // don't think we should get here, since the completely
-                  // nested contour must have points near the other edges
-                  return efound;
-               }
-            }
-         }
-         return null;
-      }
-
       void setContour (IntersectionContour c) {
          this.contour = c;
          //this.outsideArea = 0;
@@ -3846,6 +4710,8 @@ public class SurfaceMeshIntersector {
       FaceCalculator[] faceCalcs = 
          (mesh0 == myMesh0 ? myFaceCalcs0 : myFaceCalcs1);
       boolean[] visitedFaces = new boolean[mesh0.numFaces()];
+      // faces containing segments of the region's contours
+      boolean[] contourFaces = new boolean[mesh0.numFaces()];
 
       IntersectionContour c;      
       while ((c = contoursToTrace.pollFirst()) != null) {
@@ -3859,6 +4725,7 @@ public class SurfaceMeshIntersector {
             Face face = c.findSegmentFace (0, mesh0);
             region.mySingleFace = face;
             c.containingFace = face;
+            contourFaces[face.getIndex()] = true;
 
             FaceCalculator fcalc =
                getFaceCalculator (face, faceCalcs);
@@ -3957,6 +4824,7 @@ public class SurfaceMeshIntersector {
                   }
                }
                if (face != null) {
+                  contourFaces[face.getIndex()] = true;
                   fcalc.addOutsideArea (pa, pb, clockwise);
                   Face nextFace = c.findSegmentFace (k+1, mesh0);
                   if (nextFace != face) {
@@ -4007,7 +4875,6 @@ public class SurfaceMeshIntersector {
       }
       double regionArea = 0;
 
-      double atol = (removeZeroAreaFaces ? myAreaTol : 0);
       for (int i=0; i<visitedFaces.length; i++) {
       //for (FaceCalculator fcalc : faceCalcMap.values()) {
          if (visitedFaces[i]) {
@@ -4020,13 +4887,41 @@ public class SurfaceMeshIntersector {
                fcalc.clearOutsideArea();
             }
             regionArea += insideArea;
-            if (insideArea >= atol) {
+            // Faces not containing contour segments lie entirely inside the
+            // region and so are always added, regardless of their area,
+            // since omitting them would create holes.
+            if (!contourFaces[i] || hasNonZeroInsideArea (face, insideArea)) {
                region.myFaces.add (face);
             }
          }
       }
       region.setArea (regionArea);
       return region;
+   }
+
+   /**
+    * Determines if the inside area computed for a face that contains
+    * contour segments should be considered non-zero, so that the face is
+    * added to the penetration region. If zero area faces are not being
+    * removed, this is true if the area is non-negative. Otherwise, the area
+    * must exceed an estimate of the round-off error in its computation,
+    * given by a small multiple of machine precision times the mesh radius
+    * times the face's longest edge length.
+    */
+   private boolean hasNonZeroInsideArea (Face face, double insideArea) {
+      if (!removeZeroAreaFaces) {
+         return insideArea >= 0;
+      }
+      double maxEdgeLen = 0;
+      HalfEdge he0 = face.firstHalfEdge();
+      HalfEdge he = he0;
+      do {
+         maxEdgeLen = Math.max (maxEdgeLen, he.length());
+         he = he.getNext();
+      }
+      while (he != he0);
+      double tol = AREA_ROUNDOFF_FACTOR*MACHINE_PREC*(myMaxLength/2)*maxEdgeLen;
+      return insideArea >= tol;
    }
 
    /**
@@ -4720,674 +5615,10 @@ public class SurfaceMeshIntersector {
 
    // Triangulation code:
 
-   IntersectionPoint nextEdgeXip (
-      IntersectionPoint mip, HalfEdge edge,
-      boolean clockwise, boolean debug) {
-      
-      // tailToHead means that we are moving in the tail to head
-      // direction with respect to the edge associated with mips
-      boolean tailToHead = (edge.getPrimary() == edge);
-      if (clockwise) {
-         tailToHead = !tailToHead;
-      }
-      HalfEdge pedge = edge.getPrimary();
-      EdgeInfo einfo = myEdgeInfos.get (pedge);
-      int k = einfo.indexOfXip(mip);
-
-      if (tailToHead) {
-         if (k < einfo.numXips()-1) {
-            return einfo.getXip(k+1);
-         }
-      }
-      else {
-         if (k > 0) {
-            return einfo.getXip(k-1);
-         }
-      }
-      return null;
-   }
-
-   public Vertex3d addEmptyFaceVertices (
-      Vertex3dList poly, HalfEdge edge, 
-      IntersectionPoint emip, IntersectionPoint xmip,
-      PenetrationRegion region, 
-      Vertex3d curVtx, boolean clockwise, boolean debug) {
-      
-      if (!addEmptyFaceVertices) {
-         return curVtx;
-      }
-      // FaceEdgeCalculator fcalc =
-      //    new FaceEdgeCalculator (edge.opposite, region, clockwise, debug);
-
-      Face emptyFace = edge.opposite.getFace();
-      PolygonalMesh mesh = (PolygonalMesh)emptyFace.getMesh();
-      int meshNum = (region.myMesh == myMesh0 ? 0 : 1);
-      
-      FaceCalculator fcalc;
-      if (mesh == myMesh0) {
-         fcalc = getFaceCalculator (emptyFace, myFaceCalcs0);
-      }
-      else {
-         fcalc = getFaceCalculator (emptyFace, myFaceCalcs1);
-      }
-      fcalc.initializeForEdgeCalcs (clockwise, debug);
-
-      if (debug) {
-         System.out.println (
-            " EmptyFace opposite " + edge.opposite.vertexStr() +
-            " clockwise=" + clockwise + 
-            " emip=" + (emip==null ? "null" : emip.contourIndex));
-      }
-      
-      double se = 0.0;
-      double sx;
-      if (emip != null) {
-         se = fcalc.edgeProjection (edge.opposite, emip);
-      }
-      else {
-         emip = fcalc.findNearestEnteringXip (
-            edge.opposite, region, myPositionTol);
-      }
-      if (xmip != null) {
-         sx = fcalc.edgeProjection (edge.opposite, xmip);
-      }
-      else {
-         sx = fcalc.edgeLength (edge.opposite);
-      }
-
-      if (emip != null) {
-         IntersectionPoint emip0 = emip;
-         emip = emip.next();
-         while (emip != null && emip != emip0 &&
-                //(emip.findSegmentFace(mesh) == emptyFace ||
-                (emip.getEffectiveFace(meshNum) == emptyFace ||
-                emip.distance(emip0) <= myPositionTol)) {
-
-            if (fcalc.projectsToEdge (emip, edge.opposite, se, sx, myPositionTol)) {
-               if (emip.myVertex != curVtx) {
-                  if (debug) {
-                     System.out.println (
-                        "   ADD extra vertex "+emip.contourIndex+
-                        " "+emip.toString ("%12.8f"));
-                  }
-                  curVtx = emip.myVertex;
-                  poly.add (curVtx);
-               }
-            }
-            emip = emip.next();
-         }
-      }
-      return curVtx;
-   }
-
-   private Vertex3d getNewVertex (
-      HalfEdge edge, HashMap<Vertex3d,Vertex3d> vertexMap, boolean clockwise) {
-      Vertex3d vtx;
-      if (clockwise) {
-         vtx = edge.getTail();
-      }
-      else {
-         vtx = edge.getHead();
-      }
-      Vertex3d newVtx = vertexMap.get(vtx);
-      if (newVtx == null) {
-         Face face = edge.getFace();
-         writeErrorFile (/*csg=*/null);
-         throw new InternalErrorException (
-            "No new vertex found for "+vtx.getIndex()+
-            " face=" + face.getIndex() +
-            " mesh0=" + (face.getMesh()==myMesh0));
-      }
-      else {
-         return newVtx;
-      }
-   }
-
-   boolean traceFaceContinue (
-      IntersectionPoint mip, Face face, int meshNum) {
-      return (mip.getEffectiveFace(meshNum) == face &&
-              (mip.getEmptyMark(meshNum) & IntersectionPoint.EMPTY_BEGIN) == 0);
-   }
-
-   boolean traceFaceBegin (
-      IntersectionPoint mip, Face face, int meshNum) {
-
-      if (mip.getEffectiveFace(meshNum) == face) {
-         if (mip.edge.getFace() == face || mip.edge.getOppositeFace() == face) {
-            return (mip.getEmptyMark(meshNum) & IntersectionPoint.EMPTY_BEGIN) == 0;
-         }
-         else {
-            return (mip.getEmptyMark(meshNum) & IntersectionPoint.EMPTY_END) != 0;
-         }
-      }
-      
-      // if (mip.edge.getFace() == face || mip.edge.getOppositeFace() == face) {
-      //    return mip.getEffectiveFace(meshNum) == face;
-      // }
-      // else {
-      //    return (mip.getEmptyMark(meshNum) & IntersectionPoint.EMPTY_END) != 0;
-      // }
-      return false;
-   }
-
-   HalfEdge getExtendedPointEdge (IntersectionPoint pa, Face face) {
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      if (edgeOnMesh (pa.edge, mesh)) {
-         if (pa.edge.getFace() == face) {
-            return pa.edge;
-         }
-         else if (pa.edge.getOppositeFace() == face) {
-            return pa.edge.opposite;
-         }
-         else {
-            writeErrorFile (/*csg=*/null);
-            throw new InternalErrorException (
-               "Face edge not found for point " + pa +
-               ", face=" + face.getIndex() + " mesh0=" + (mesh==myMesh0));
-         }
-      }
-      else {
-         int meshNum = (mesh == myMesh0 ? 0 : 1);
-         return pa.getNearEdge (meshNum);
-      }
-   }
-
-   Vertex3dList traceFacePolygon (
-      IntersectionPoint mip0, Face face, PenetrationRegion region,
-      boolean clockwise, Polygon3dCalc calc, 
-      HashSet<IntersectionPoint> visitedMips,
-      HashMap<Vertex3d,Vertex3d> vertexMap) {
-
-      Vertex3dList poly = new Vertex3dList(/*closed=*/true);
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (region.myMesh == myMesh0 ? 0 : 1);
-      HalfEdge edge; // = getPointEdge (mip0, face);
-
-      // XXX handle coincident points in nearestInsideMip
-
-      IntersectionPoint mip = mip0;
-
-      boolean debug = isDebugFace (face);
-
-      if (debug) {
-         System.out.println (
-            "TRACE face poly " + face.getIndex() +
-            " clockwise=" + clockwise);
-      }
-
-      Vertex3d firstVtx = null;
-      Vertex3d curVtx = null;      
-      do {
-         IntersectionContour c = mip.contour;
-         if (debug) {
-            System.out.println (
-               " entering "+mip.toString("%12.7f") + " " + mip.isCoincident());
-            System.out.println (
-               " visiting "+mip.contourIndex +
-               " on " + getContourIndex(mip.contour));
-         }
-         if (!visitedMips.add (mip)) {
-            System.out.println ("faceMips for " + face.getIndex() + ":");
-            printFaceXips (face);
-               for (IntersectionContour con : myContours) {
-                  System.out.println ("contour "+getContourIndex(con)+":");
-                  for (IntersectionPoint p : con) {
-                     System.out.println (toString (p));
-                  }
-               }
-            writeErrorFile (/*csg=*/null);  
-            throw new InternalErrorException (
-               "Mip "+mip.contourIndex+
-               " already visited on face " + face.getIndex() +
-               " mesh0=" + (mesh==myMesh0));
-         }
-
-         //while ((segFace=c.findSegmentFace(k, mesh)) == face) {
-         while (traceFaceContinue (mip, face, meshNum)) {
-            if (mip.myVertex != curVtx) {
-               curVtx = mip.myVertex;
-               poly.add (curVtx);
-               if (debug) {
-                  System.out.println (
-                     " ADD " + mip.contourIndex +
-                     " " + curVtx.pnt.toString ("%20.16f"));
-               }
-               if (firstVtx == null) {
-                  firstVtx = curVtx;
-               }
-            }
-            mip = mip.next();
-         }
-         if (mip.myVertex != curVtx) {
-            curVtx = mip.myVertex;
-            poly.add (curVtx);
-            if (debug) {
-               System.out.println (
-                  " ADD " + mip.contourIndex +
-                  " " + curVtx.pnt.toString ("%20.16f"));
-            }
-         }
-         if (debug) {
-            System.out.println (" exiting at "+mip.contourIndex);
-         }
-         visitedMips.add (mip);
-         edge = getExtendedPointEdge (mip, face);
-         EdgeInfo einfo = myEdgeInfos.get (edge.getPrimary());         
-         int mi0 = einfo.normalizedIndexOfXip (mip, edge, clockwise);
-         IntersectionPoint nextMip = null;
-
-         while (nextMip == null) {
-            for (int mi=mi0+1; mi<einfo.numXips(); mi++) {
-               IntersectionPoint p = einfo.getXip (mi, edge, clockwise);
-               int emptyMark;
-               if (debug) {
-                  System.out.println (
-                     " mip "+p.contourIndex+" mark=" + p.getEmptyMark(meshNum));
-               }
-               if ((emptyMark=p.getEmptyMark(meshNum)) != 0) {
-                  if (p.findSegmentFace(mesh) != face) {
-                     if ((emptyMark & IntersectionPoint.EMPTY_PROJECTED) != 0) {
-                        if (p.myVertex != curVtx) {
-                           curVtx = p.myVertex;
-                           poly.add (curVtx);
-                           if (debug) {
-                              System.out.println (
-                                 " ADD P(a) " + p.contourIndex +
-                                 " " + curVtx.pnt.toString ("%20.16f"));
-                           }
-                        }
-                     }
-                  }
-                  else {
-                     if ((emptyMark & IntersectionPoint.EMPTY_END) != 0) {
-                        nextMip = p;
-                        break;
-                     }
-                     else if ((emptyMark & IntersectionPoint.EMPTY_BEGIN) != 0) {
-                        // XXX don't really like this but it seems to work.  If
-                        // we encouter EMPTY_BEGIN while following the edges in
-                        // the inside direction, we assume this means that the
-                        // entire polygon that has been built up is in fact
-                        // infinitesimal and contained within and empty
-                        // segment. Hence we just clear the polygon and return;
-                        // the empty polygon will be discarded.
-                        if (debug) {
-                           System.out.println (
-                              "SUB POLY inside empty region, mip " +
-                              p.contourIndex + " on "+getContourIndex(p.contour));
-                        }
-                        poly.clear();
-                        return poly;
-                     }
-                  }
-               }
-               else {
-                  nextMip = p;
-                  break;
-               }
-            }
-               
-            if (!useEmptySegmentProjection) {
-               if (edge.opposite != null &&
-                   !region.myFaces.contains(edge.opposite.getFace())) {
-                  curVtx = addEmptyFaceVertices (
-                     poly, edge, mip, nextMip, region, curVtx,
-                     clockwise, debug);
-               }
-            }
-
-            if (nextMip == null) {
-               Vertex3d newVtx = getNewVertex (edge, vertexMap, clockwise);
-               if (newVtx != curVtx && newVtx != firstVtx) {
-                  // only add if unique from previously added vertices 
-                  curVtx = newVtx;
-                  poly.add (curVtx);
-                  if (debug) {
-                     Vertex3d oldVtx =
-                        (clockwise ? edge.getTail() : edge.getHead());
-                     System.out.println (
-                        " ADD vtx(a) "+oldVtx.getIndex()+
-                        ":" + oldVtx.getWorldPoint().toString("%20.16f"));
-                  }
-               }
-               edge = getNextEdge (edge, clockwise);
-               einfo = myEdgeInfos.get (edge.getPrimary());
-               mip = null;
-               mi0 = -1;
-            }
-         }
-         mip = nextMip;
-      }
-      while (mip != mip0);
-      if (debug) {
-         System.out.println ("TRACE face poly end, size=" + poly.size());
-      }
-      // check if we added an extra vertex when the mesh was closed
-      if (poly.get(0) == poly.get(poly.size()-1)) {
-         poly.remove (poly.getNode(poly.size()-1));
-      }
-      if (clockwise) {
-         if (debug) {
-            System.out.println ("reversing");
-         }
-         poly.reverse();
-      }
-      return poly;
-   }
 
    private int debugFaceIdx = -1; //148; // 625;
    private int debugOpFaceIdx = -1; //118; //115; //34; // 625;
    private boolean debugMesh0 = false;
 
-   private boolean isDebugFace (Face face) {
-      return ((face.getIndex() == debugFaceIdx) &&
-              ((face.getMesh()==myMesh0) == debugMesh0));
-   }
-
-   HalfEdge getNextEdge (HalfEdge he, boolean clockwise) {
-      if (!clockwise) {
-         he = he.getNext();
-      }
-      else {
-         // for a triangular mesh, this is the same as "getPrev()"
-         he = he.getNext().getNext();
-      }
-      return he;
-   }
-
-   Vertex3dList createTrianglePoly (
-      Face face, PenetrationRegion region, HashMap<Vertex3d,Vertex3d> vertexMap,
-      boolean clockwise, boolean debug) {
-      
-      Vertex3dList poly = new Vertex3dList(/*closed=*/true);
-      Vertex3d curVtx = null;
-      Vertex3d firstVtx = null;
-      HalfEdge edge0 = face.firstHalfEdge();                              
-      HalfEdge edge = edge0; 
-      EdgeInfo einfo = myEdgeInfos.get (edge.getPrimary());
-
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (mesh == myMesh0 ? 0 : 1);
-
-      do {
-         if (einfo != null) {
-            for (int mi=0; mi<einfo.numXips(); mi++) {
-               IntersectionPoint p = einfo.getXip (mi, edge, clockwise);
-               int emptyMark;
-               if ((emptyMark=p.getEmptyMark(meshNum)) != 0) {
-                  if (p.findSegmentFace(mesh) != face &&
-                      (emptyMark & IntersectionPoint.EMPTY_PROJECTED) != 0) {
-                     if (p.myVertex != curVtx) {
-                        curVtx = p.myVertex;
-                        poly.add (curVtx);
-                        if (debug) {
-                           System.out.println (
-                              " ADD P(b) " + p.contourIndex +
-                              " " + curVtx.pnt.toString ("%20.16f"));
-                        }
-                        if (firstVtx == null) {
-                           firstVtx = curVtx;
-                        }
-                     }
-                  }
-               }
-            }
-         }
-
-         if (!useEmptySegmentProjection) {
-            if (edge.opposite != null &&
-                !region.myFaces.contains(edge.opposite.getFace())) {
-               curVtx = addEmptyFaceVertices (
-                  poly, edge, null, null, region, curVtx,
-                  clockwise, debug);
-            }
-         }
-
-         Vertex3d newVtx = getNewVertex (edge, vertexMap, clockwise);         
-         if (newVtx != curVtx && newVtx != firstVtx) {
-            curVtx = newVtx;
-            if (debug) {
-               Vertex3d oldVtx =
-                  (clockwise ? edge.getTail() : edge.getHead());
-               System.out.println (
-                  " ADD vtx(c) " + oldVtx.getIndex() +
-                  " " + curVtx.pnt.toString ("%20.16f"));
-            }
-            poly.add (curVtx);
-         }
-         edge = getNextEdge (edge, clockwise);
-         einfo = myEdgeInfos.get (edge.getPrimary());
-      }
-      while (edge != edge0);
-      if (clockwise) {
-         poly.reverse();
-      }
-      return poly;
-   }
-
-   void triangulateFace (
-      ArrayList<Vertex3d> triVtxs, Face face,
-      PenetrationRegion region, boolean clockwise,
-      ArrayList<Vertex3dList> outerHoles, ArrayList<Vertex3dList> innerHoles,
-      HashMap<Vertex3d,Vertex3d> vertexMap) {
-
-      PolygonalMesh mesh = (PolygonalMesh)face.getMesh();
-      int meshNum = (region.myMesh == myMesh0 ? 0 : 1);
-      Polygon3dCalc calc =
-         new Polygon3dCalc (face.getWorldNormal(), myPositionTol);
-
-      HalfEdge he0 = face.firstHalfEdge();
-      HalfEdge he = he0;
-
-      boolean debug = isDebugFace(face);
-      int oldSize = triVtxs.size();
-
-      if (debug) {
-         System.out.println ("TRIANGULATING " + debugFaceIdx);
-         System.out.println ("normal=" + face.getWorldNormal());
-         System.out.println ("tol=" + myPositionTol);
-
-         Vertex3d v0 = he0.getHead();
-         Vertex3d v1 = he0.getNext().getHead();
-         Vertex3d v2 = he0.getTail();
-         System.out.println (
-            " vtx "+v0.getIndex() + " inside=" + region.myVertices.contains(v0));
-         System.out.println (
-            " vtx "+v1.getIndex() + " inside=" + region.myVertices.contains(v1));
-         System.out.println (
-            " vtx "+v2.getIndex() + " inside=" + region.myVertices.contains(v2));
-         int[] idxs = SurfaceMeshIntersectorTest.getFaceIndices(region.myFaces);
-         ArraySort.sort (idxs);
-         ArraySupport.print ("region faces: ", idxs);
-
-         printFace (face);         
-         printFaceXips (face);
-         if (debugOpFaceIdx != -1) {
-            System.out.println ("Face "+debugOpFaceIdx+":");
-            Face opFace =
-               (debugMesh0 ? myMesh0.getFace(debugOpFaceIdx) :
-                myMesh1.getFace(debugOpFaceIdx));
-            printFaceXips (opFace);
-         }
-
-      }
-
-      HashSet<IntersectionPoint> visitedMips =
-         new LinkedHashSet<IntersectionPoint>();
-
-      ArrayList<Vertex3dList> outerPolys = null;
-
-      do {
-         EdgeInfo einfo = myEdgeInfos.get (he.getPrimary());
-         if (debug) {
-            System.out.println (
-               "checking edge" + he.vertexStr() + " " + (he == he.getPrimary()));
-         }
-         if (einfo != null && einfo.numXips() > 0) {
-            if (debug) {
-               System.out.print ("mips:");
-               for (int k=0; k<einfo.numXips(); k++) {
-                  System.out.print (
-                     " "+einfo.getXip(k).contourIndex+
-                     "("+getContourIndex(einfo.getXip(k).contour)+")");
-               }
-               System.out.println ("");
-            }
-            for (int k=0; k<einfo.numXips(); k++) {
-               IntersectionPoint mip = einfo.getXip(k, he, clockwise);
-               if (region.myContours.contains (mip.contour) &&
-                   !visitedMips.contains (mip) &&
-                   //mip.contour.findSegmentFace (mip.contourIndex,mesh)==face) {
-                   traceFaceBegin (mip, face, meshNum)) {
-                  // entering face - follow contour to the end
-                  if (debug) {
-                     System.out.println ("entering face at "+mip.contourIndex);
-                  }
-                  Vertex3dList poly = 
-                     traceFacePolygon (
-                        mip, face, region, clockwise,
-                        calc, visitedMips, vertexMap);
-                  if (poly.size() > 2) {
-                     if (outerPolys == null) {
-                        outerPolys = new ArrayList<Vertex3dList>();
-                     }
-                     outerPolys.add (poly);
-                  }
-               }
-               else if (debug) {
-                  if (!region.myContours.contains (mip.contour)) {
-                     System.out.println (
-                        "region does not contain contour " +
-                        getContourIndex(mip.contour));
-                     System.out.print ("region contours:");
-                     for (IntersectionContour c : region.myContours) {
-                        System.out.print (" " + getContourIndex(c));
-                     }
-                     System.out.println ("");                        
-                  }
-                  if (visitedMips.contains (mip)) {
-                     System.out.println ("mip was already visited");
-                  }
-                  System.out.println (
-                     "trace face begin=" +
-                     traceFaceBegin (mip, face, meshNum));
-               }
-            }
-         }
-         he = he.getNext();
-      }
-      while (he != he0);
-
-      if (outerPolys == null && outerHoles == null) {
-         // create a single polygon for the outer face
-         Vertex3dList poly = createTrianglePoly (
-            face, region, vertexMap, clockwise, debug);
-         outerPolys = new ArrayList<Vertex3dList>();
-         outerPolys.add (poly);
-      }
-      else if (outerHoles != null && outerHoles.size() > 0) {
-         if (outerPolys == null) {
-            outerPolys = new ArrayList<Vertex3dList>();
-         }
-         outerPolys.addAll (outerHoles);
-      }
-
-      if (outerPolys == null) {
-         Vertex3dList poly = createTrianglePoly (
-            face, region, vertexMap, clockwise, debug);
-         outerPolys = new ArrayList<Vertex3dList>();
-         outerPolys.add (poly);
-      }
-
-      if (innerHoles != null && outerPolys.size() > 1) {
-         // multiple outer polys, so need to find out which hole belongs to
-         // which
-         HashMap<Vertex3dList,ArrayList<Vertex3dList>> polyHoleMap =
-            new LinkedHashMap<Vertex3dList,ArrayList<Vertex3dList>>();
-         ArrayList<Vertex3dList> containedHoles = null;
-
-         for (Vertex3dList hole : innerHoles) {
-            Polygon3dFeature nfeat = new Polygon3dFeature();
-            // XXX ideally we want an interior point, in case the
-            // outer point touches one of the contours
-            Point3d ph = hole.get(0).pnt;
-            double dmin = Double.POSITIVE_INFINITY;
-            Vertex3dList nearestOuter = null;
-            for (Vertex3dList outer : outerPolys) {
-               calc.nearestFeature (nfeat, ph, outer, /*side=*/0);
-               if (nfeat.getDistance() < dmin) {
-                  dmin = nfeat.getDistance();
-                  nearestOuter = outer;
-               }
-            }
-            containedHoles = polyHoleMap.get(nearestOuter);
-            if (containedHoles == null) {
-               containedHoles = new ArrayList<Vertex3dList>();
-               polyHoleMap.put (nearestOuter, containedHoles);
-            }
-            containedHoles.add (hole);
-         }
-         for (Vertex3dList outer : outerPolys) {
-            containedHoles = polyHoleMap.get(outer);
-            if (!calc.triangulate (triVtxs, outer, containedHoles)) {
-               System.out.println (
-                  "Can't triangulate: face " + face.getIndex() +
-                  " mesh0=" + (face.getMesh() == myMesh0));
-               triangulationError = true;
-            }
-         }
-      }
-      else {
-         // no inner holes, or just one outer poly 
-         for (Vertex3dList outer : outerPolys) {
-            calc.debug = debug;
-            if (debug) {
-               System.out.println (
-                  "outer size=" + outer.size());
-               for (Vertex3dNode vn : outer) {
-                  Vertex3d vtx = vn.getVertex();
-                  System.out.println (
-                     "  "+vtx.getIndex()+" "+vtx.pnt.toString("%12.8f"));
-               }
-            }
-            if (outer.size() == 0) {
-               writeErrorFile (/*csg=*/null);
-               throw new InternalErrorException (
-                  "outer polygon has size 0, face "+face.getIndex());
-            }
-            if (!calc.triangulate (triVtxs, outer, innerHoles)) {
-               System.out.println (
-                  "Can't triangulate: face " + face.getIndex() +
-                  " mesh0=" + (face.getMesh() == myMesh0));
-               triangulationError = true;
-
-               System.out.println ("outer poly");
-               for (Vertex3dNode n : outer) {
-                  System.out.println (n.getVertex().pnt);
-               }
-               for (IntersectionContour c : region.myContours) {
-                  System.out.println ("contour " + getContourIndex(c));
-                  for (IntersectionPoint p : c) {
-                     System.out.println (toString (p));
-                  }
-               }
-               if (innerHoles != null) {
-                  for (int hi=0; hi<innerHoles.size(); hi++) {
-                     System.out.println ("hole " + hi);
-                     for (Vertex3dNode n : innerHoles.get(hi)) {
-                        System.out.println (n.getVertex().pnt);
-                     }
-                  }
-               }
-            }
-         }
-      }
-
-      if (debug) {
-         System.out.println (
-            "face: ADDED " + (triVtxs.size()-oldSize)/3 + 
-            " at " +  (oldSize)/3 + " numOuter=" + outerPolys.size());
-      }
-   }
 
 }

@@ -22,6 +22,32 @@ import java.util.Collection;
  * @author lloyd
  */
 public abstract class BVTree implements IsRenderable {
+
+   /**
+    * Specifies a type of bounding volume tree, as used by {@link
+    * MeshBase#setDefaultBVTreeType} and {@link MeshBase#createBVTree}.
+    */
+   public enum Type {
+      /**
+       * Mesh-dependent default. For {@link PolygonalMesh}, this is {@code
+       * OBB} if the mesh is fixed and {@code AABB} otherwise. For all
+       * other meshes, it is {@code AABB}.
+       */
+      DEFAULT,
+
+      /**
+       * Oriented bounding box tree ({@link OBBTree}). More expensive to
+       * build, but usually tighter fitting.
+       */
+      OBB,
+
+      /**
+       * Axis-aligned bounding box tree ({@link AABBTree}). Cheaper to
+       * build and update.
+       */
+      AABB
+   };
+
    // protected int myMaxDepth = -1;
    protected int myMaxLeafElements = 2;
    protected double myMargin = 0;
@@ -115,6 +141,13 @@ public abstract class BVTree implements IsRenderable {
     * @return root bounding volume
     */
    public abstract BVNode getRoot();
+
+   /**
+    * Returns the type of this tree.
+    *
+    * @return tree type ({@link Type#OBB} or {@link Type#AABB})
+    */
+   public abstract Type getType();
 
 //   public int getMaxDepth() {
 //      return myMaxDepth;

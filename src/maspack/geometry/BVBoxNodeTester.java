@@ -429,6 +429,17 @@ public class BVBoxNodeTester implements BVNodeTester {
       if (t > (hw2.z + hw1.x * abs02 + hw1.y * abs12 + hw1.z * abs22))
          return true;
 
+      // If any axes are (nearly) parallel, the face tests above are
+      // sufficient (according to Eberly), and the cross product tests below
+      // are unreliable, since a cross product of nearly parallel axes is
+      // nearly zero, making its test compare round-off errors.
+      double cutoff = 1-1e-10;
+      if (abs00 > cutoff || abs01 > cutoff || abs02 > cutoff ||
+          abs10 > cutoff || abs11 > cutoff || abs12 > cutoff ||
+          abs20 > cutoff || abs21 > cutoff || abs22 > cutoff) {
+         return false;
+      }
+
       // A0 x B0
       if ((t = p_z * m10 - p_y * m20) < 0)
          t = -t;

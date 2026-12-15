@@ -7,6 +7,7 @@
 package maspack.geometry;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 import maspack.matrix.Point3d;
 import maspack.matrix.Vector3d;
@@ -14,12 +15,25 @@ import maspack.render.RenderObject;
 import maspack.render.RenderProps;
 import maspack.render.Renderer;
 import maspack.render.Renderer.ColorInterpolation;
+import maspack.render.Renderer.LineStyle;
+import maspack.render.Renderer.Shading;
 
 public abstract class MeshRendererBase {
    
    private MeshBase myMesh;
    private RenderObject myRob;
    private RobSignature mySignature;
+
+   // render object for drawing normals, or null if normals are not drawn
+   private RenderObject myNormalRob;
+   // mesh version for which myNormalRob was built
+   private int myNormalRobVersion = -1;
+   // normal length used to build myNormalRob
+   private double myNormalRobLen;
+   // indices of the normals drawn by myNormalRob
+   private int[] myNormalIdxs;
+   // vertex indices of the normals drawn by myNormalRob
+   private int[] myNormalVtxIdxs;
 
    protected class RobSignature {
       MeshBase mesh;
@@ -169,6 +183,144 @@ public abstract class MeshRendererBase {
       }
    }
    
+   /**
+    * Computes the length used for rendering normals, based on the value
+    * returned by {@link MeshBase#getNormalRenderLen}.
+    */
+   protected double computeNormalRenderLen (MeshBase mesh) {
+      double len = mesh.getNormalRenderLen();
+      if (len < 0) {
+         Vector3d pmin = new Vector3d();
+         Vector3d pmax = new Vector3d();
+         mesh.getLocalBounds (pmin, pmax);
+         len = -len*0.5*pmin.distance (pmax);
+      }
+      return len;
+   }
+
+   /**
+    * Finds the normals to be rendered and their associated vertices, using
+    * the normal and vertex indices. A normal shared by several feature
+    * vertices is associated with the first vertex found.
+    */
+   private void findNormalVertices (MeshBase mesh, int numn) {
+      int[] vtxIdxs = new int[numn];
+      Arrays.fill (vtxIdxs, -1);
+      int[] nidxs = mesh.getNormalIndices();
+      int num = 0;
+      if (nidxs != null) {
+         int[] vidxs = mesh.createVertexIndices();
+         int n = Math.min (nidxs.length, vidxs.length);
+         for (int k=0; k<n; k++) {
+            int ni = nidxs[k];
+            if (ni >= 0 && ni < numn && vtxIdxs[ni] == -1) {
+               vtxIdxs[ni] = vidxs[k];
+               num++;
+            }
+         }
+      }
+      myNormalIdxs = new int[num];
+      myNormalVtxIdxs = new int[num];
+      int j = 0;
+      for (int i=0; i<numn; i++) {
+         if (vtxIdxs[i] != -1) {
+            myNormalIdxs[j] = i;
+            myNormalVtxIdxs[j] = vtxIdxs[i];
+            j++;
+         }
+      }
+   }
+
+   /**
+    * Sets or adds the positions of the normal render object.
+    */
+   private void setNormalPositions (
+      RenderObject r, MeshBase mesh, ArrayList<Vector3d> nrms,
+      double len, boolean add) {
+      boolean useRenderData = mesh.isRenderBuffered() && !mesh.isFixed();
+      Point3d tip = new Point3d();
+      for (int j=0; j<myNormalIdxs.length; j++) {
+         Vertex3d vtx = mesh.getVertex (myNormalVtxIdxs[j]);
+         Point3d pos = useRenderData ? vtx.myRenderPnt : vtx.pnt;
+         Vector3d nrm = nrms.get (myNormalIdxs[j]);
+         double mag = nrm.norm();
+         tip.scaledAdd (mag > 0 ? len/mag : 0, nrm, pos);
+         if (add) {
+            r.addPosition ((float)pos.x, (float)pos.y, (float)pos.z);
+            r.addPosition ((float)tip.x, (float)tip.y, (float)tip.z);
+         }
+         else {
+            r.setPosition (2*j, (float)pos.x, (float)pos.y, (float)pos.z);
+            r.setPosition (2*j+1, (float)tip.x, (float)tip.y, (float)tip.z);
+         }
+      }
+   }
+
+   /**
+    * Builds or updates the render object used for rendering normals.
+    */
+   protected void prerenderNormals (MeshBase mesh) {
+      double len = computeNormalRenderLen (mesh);
+      ArrayList<Vector3d> nrms = (len > 0 ? mesh.getNormals() : null);
+      if (nrms == null || mesh.numVertices() == 0) {
+         myNormalRob = null;
+         return;
+      }
+      RenderObject r = myNormalRob;
+      if (r == null || myNormalRobVersion != mesh.getVersion() ||
+          myNormalIdxs == null ||
+          (myNormalIdxs.length > 0 &&
+           myNormalIdxs[myNormalIdxs.length-1] >= nrms.size())) {
+         findNormalVertices (mesh, nrms.size());
+         r = new RenderObject();
+         setNormalPositions (r, mesh, nrms, len, /*add=*/true);
+         for (int j=0; j<myNormalIdxs.length; j++) {
+            r.addLine (r.addVertex (2*j), r.addVertex (2*j+1));
+         }
+         myNormalRobVersion = mesh.getVersion();
+      }
+      else if (!mesh.isFixed() || len != myNormalRobLen) {
+         setNormalPositions (r, mesh, nrms, len, /*add=*/false);
+      }
+      myNormalRobLen = len;
+      myNormalRob = r;
+   }
+
+   /**
+    * Renders the mesh normals, if enabled. Should be called by subclass
+    * {@code render()} methods after the mesh-to-world transform has been
+    * applied to the model matrix. Normals are drawn using the {@code
+    * lineColor} and {@code lineStyle} properties. For solid line styles, the
+    * line radius is determined from the normal length.
+    *
+    * @param renderer renderer to draw the normals
+    * @param props render properties
+    * @param highlight if {@code true}, render using highlighting
+    */
+   protected void renderNormals (
+      Renderer renderer, RenderProps props, boolean highlight) {
+      RenderObject r = myNormalRob;
+      if (r == null || r.numLines() == 0) {
+         return;
+      }
+      Shading savedShading = renderer.getShading();
+      renderer.setLineColoring (props, highlight);
+      LineStyle style = props.getLineStyle();
+      if (style == LineStyle.LINE) {
+         int width = props.getLineWidth();
+         if (width > 0) {
+            renderer.setShading (Shading.NONE);
+            renderer.drawLines (r, LineStyle.LINE, width);
+         }
+      }
+      else {
+         renderer.setShading (props.getShading());
+         renderer.drawLines (
+            r, style, myNormalRobLen*renderer.getAxisRadiusRatio());
+      }
+      renderer.setShading (savedShading);
+   }
+
    public MeshBase getMesh() {
       return myMesh;
    }
@@ -193,6 +345,7 @@ public abstract class MeshRendererBase {
       else {
          updateRenderObject (myMesh, props, myRob);
       }
+      prerenderNormals (myMesh);
    }
 
 

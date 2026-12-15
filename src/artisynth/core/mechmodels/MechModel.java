@@ -98,6 +98,7 @@ TransformableGeometry, ScalableUnits {
    protected RenderableComponentList<RenderableComponent> myRenderables;
    protected Point3d myMinBound;
    protected Point3d myMaxBound;
+   protected boolean myExplicitBoundsP;
    protected double myPointDamping = 0;
    protected PropertyMode myPointDampingMode = PropertyMode.Inherited;
    protected double myFrameDamping = 0;
@@ -236,6 +237,7 @@ TransformableGeometry, ScalableUnits {
       myInertialDampingMode = PropertyMode.Inherited;
       myMinBound = null;
       myMaxBound = null;
+      myExplicitBoundsP = false;
       myExcitationColor = null;
       myMaxColoredExcitation = 1.0;
       setMaxStepSize (0.01);
@@ -2480,6 +2482,14 @@ TransformableGeometry, ScalableUnits {
          new Point3d (xmin, ymin, zmin), new Point3d (xmax, ymax, zmax));
    }
 
+   public void setExplicitBounds (boolean enable) {
+      myExplicitBoundsP = enable;
+   }
+
+   public boolean getExplicitBounds() {
+      return myExplicitBoundsP;
+   }
+
    public void scan (ReaderTokenizer rtok, Object ref) throws IOException {
       doclear();
       super.scan (rtok, ref);
@@ -2499,6 +2509,10 @@ TransformableGeometry, ScalableUnits {
          myMaxBound.scan (rtok);
          return true;
       }
+      else if (scanAttributeName (rtok, "explicitBounds")) {
+         myExplicitBoundsP = rtok.scanBoolean();
+         return true;
+      }
       rtok.pushBack();
       return super.scanItem (rtok, tokens);
    }
@@ -2511,6 +2525,9 @@ TransformableGeometry, ScalableUnits {
       }
       if (myMaxBound != null) {
          pw.println ("maxBound=[" + myMaxBound.toString (fmt) + "]");
+      }
+      if (myExplicitBoundsP) {
+         pw.println ("explicitBounds=true");
       }
       super.writeItems (pw, fmt, ancestor);
    }
@@ -2558,7 +2575,9 @@ TransformableGeometry, ScalableUnits {
       if (myMaxBound != null) {
          myMaxBound.updateBounds (pmin, pmax);
       }
-      super.updateBounds (pmin, pmax);
+      if (!myExplicitBoundsP) {
+         super.updateBounds (pmin, pmax);
+      }
    }
 
    public void render (Renderer renderer, int flags) {

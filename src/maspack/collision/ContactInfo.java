@@ -60,9 +60,40 @@ public class ContactInfo {
    double myPointTol = 1e-4;
    double myContactPlaneTol = 1e-2;
 
+   // how penetrating points determine their opposing face
+   VertexContactType myVertexContactType = VertexContactType.NEAREST_FACE;
+
    public ContactInfo (PolygonalMesh m0, PolygonalMesh m1) {
       myMesh0 = m0;
       myMesh1 = m1;
+   }
+
+   public ContactInfo (
+      PolygonalMesh m0, PolygonalMesh m1, VertexContactType contactType) {
+      myMesh0 = m0;
+      myMesh1 = m1;
+      myVertexContactType = contactType;
+   }
+
+   /**
+    * Returns the method used to determine the opposing face for each
+    * penetrating point. See {@link #getPenetratingPoints}.
+    *
+    * @return vertex contact type
+    */
+   public VertexContactType getVertexContactType() {
+      return myVertexContactType;
+   }
+
+   /**
+    * Sets the method used to determine the opposing face for each
+    * penetrating point. Should be set before the penetrating points
+    * are computed.
+    *
+    * @param contactType vertex contact type
+    */
+   public void setVertexContactType (VertexContactType contactType) {
+      myVertexContactType = contactType;
    }
 
    /**
@@ -263,8 +294,15 @@ public class ContactInfo {
     * Returns the penetrating points of the mesh indicated by
     * <code>meshNum</code> (which should be 0 or 1). These represent all the
     * vertices of the indicated mesh that are "inside" the other mesh, along
-    * with the corresponding nearest face on the other mesh.  The penetrating
+    * with the corresponding opposing face on the other mesh.  The penetrating
     * points can be used to produce vertex-based contact constraints.
+    *
+    * <p>How the opposing face is found depends on the vertex contact type
+    * (see {@link #getVertexContactType}). For {@link
+    * VertexContactType#NEAREST_FACE}, it is the nearest face. For {@link
+    * VertexContactType#VERTEX_NORMAL_RAY}, it is the first face hit by a ray
+    * cast from the vertex along its negative vertex normal, with the
+    * point's normal set to the negative vertex normal.
     *
     * <p>This method computes the penetration points on demand and then caches
     * the result.
@@ -280,7 +318,7 @@ public class ContactInfo {
                myPoints0 = new ArrayList<PenetratingPoint>();
                for (PenetrationRegion r : myRegions0) {
                   SurfaceMeshCollider.collideVerticesWithFaces (
-                     myPoints0, r, myMesh1);
+                     myPoints0, r, myMesh1, myVertexContactType);
                } 
                Collections.sort (
                   myPoints0, new PenetratingPoint.IndexComparator());      
@@ -297,7 +335,7 @@ public class ContactInfo {
                myPoints1 = new ArrayList<PenetratingPoint>();
                for (PenetrationRegion r : myRegions1) {
                   SurfaceMeshCollider.collideVerticesWithFaces (
-                     myPoints1, r, myMesh0);
+                     myPoints1, r, myMesh0, myVertexContactType);
                }
                Collections.sort (
                   myPoints1, new PenetratingPoint.IndexComparator());        
@@ -317,6 +355,12 @@ public class ContactInfo {
       PolygonalMesh mesh0, PolygonalMesh mesh1) {
       
       BVFeatureQuery query = new BVFeatureQuery();
+      // separate query for ray casting, so as to not disturb the
+      // results of the inside test
+      BVFeatureQuery rayQuery = null;
+      if (myVertexContactType == VertexContactType.VERTEX_NORMAL_RAY) {
+         rayQuery = new BVFeatureQuery();
+      }
       Point3d wpnt = new Point3d();
       Point3d nearest = new Point3d();
       Vector2d uv = new Vector2d();
@@ -331,11 +375,24 @@ public class ContactInfo {
          // refactored.
          vtx.getWorldPoint (wpnt);
          if (query.isInsideOrientedMesh (mesh1, wpnt, -1)) {
-            Face f = query.getFaceForInsideOrientedTest (nearest, uv);
-            mesh1.transformToWorld (nearest);
-            disp.sub (nearest, wpnt);
-            points.add (new PenetratingPoint (
-               vtx, f, uv, nearest, disp, /*region=*/null));
+            PenetratingPoint cpp = null;
+            if (myVertexContactType == VertexContactType.VERTEX_NORMAL_RAY) {
+               cpp = SurfaceMeshCollider.castVertexNormalRay (
+                  rayQuery, vtx, wpnt, mesh1, /*region=*/null);
+            }
+            if (cpp == null) {
+               Face f = query.getFaceForInsideOrientedTest (nearest, uv);
+               mesh1.transformToWorld (nearest);
+               disp.sub (nearest, wpnt);
+               cpp = new PenetratingPoint (
+                  vtx, f, uv, nearest, disp, /*region=*/null);
+               if (myVertexContactType == 
+                   VertexContactType.VERTEX_NORMAL_RAY) {
+                  // ray missed; use the face normal as the contact normal
+                  f.getWorldNormal (cpp.normal);
+               }
+            }
+            points.add (cpp);
          }
       }
       return points;

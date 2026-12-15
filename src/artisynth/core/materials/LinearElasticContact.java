@@ -100,6 +100,7 @@ public class LinearElasticContact extends ElasticContactBase {
          fres[1] = h/Ka; // compliance
       }
       fres[2] = computeDamping (fres[0], fres[1]);
+      fres[3] = getStepDamping();
    }
 
    /**

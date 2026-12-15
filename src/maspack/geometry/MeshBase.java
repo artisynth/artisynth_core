@@ -78,6 +78,7 @@ public abstract class MeshBase implements Renderable, Cloneable {
 
    protected RenderProps myRenderProps;
    protected boolean isFixed = true;
+   protected BVTree.Type myDefaultBVTreeType = BVTree.Type.DEFAULT;
    protected boolean myColorsFixed = true;
    protected boolean myTextureCoordsFixed = true;
    protected boolean myVertexColoringP = false;
@@ -99,6 +100,7 @@ public abstract class MeshBase implements Renderable, Cloneable {
 
    protected ColorInterpolation myColorInterp = ColorInterpolation.RGB;
    protected ColorMixing myVertexColorMixing = ColorMixing.REPLACE;
+   protected double myNormalRenderLen = 0;
 
    //protected int myWorldCoordCounter = 0;
 
@@ -152,6 +154,34 @@ public abstract class MeshBase implements Renderable, Cloneable {
       ColorMixing prev = myVertexColorMixing;
       myVertexColorMixing = cmix;
       return prev;
+   }
+
+   /**
+    * Returns the length used for rendering the normals of this mesh, as
+    * described for {@link #setNormalRenderLen}.
+    *
+    * @return normal rendering length
+    */
+   public double getNormalRenderLen() {
+      return myNormalRenderLen;
+   }
+
+   /**
+    * Sets the length used for rendering the normals of this mesh, as returned
+    * by {@link #getNormals}. If {@code len > 0}, it gives the length directly.
+    * If {@code len < 0}, the length is set to {@code |len|} times the
+    * mesh radius, defined as half the diagonal of the mesh's local bounding
+    * box. If {@code len = 0}, or if {@link #getNormals} returns {@code null},
+    * normals are not rendered. When rendered, normals are drawn as line
+    * segments starting at their associated vertex, using the {@code
+    * lineColor} and {@code lineStyle} render properties, and either the
+    * {@code lineWidth} property (for {@code LINE} style) or a radius computed
+    * from the length (for solid styles).
+    *
+    * @param len normal rendering length
+    */
+   public void setNormalRenderLen (double len) {
+      myNormalRenderLen = len;
    }
    
    /** 
@@ -243,6 +273,8 @@ public abstract class MeshBase implements Renderable, Cloneable {
    public void setFixed (boolean fixed) {
       if (fixed != isFixed()) {
          isFixed = fixed;
+         // the effective tree type may depend on whether the mesh is fixed
+         clearBVTreeIfTypeChanged();
          notifyModified();
       }
    }
@@ -256,6 +288,78 @@ public abstract class MeshBase implements Renderable, Cloneable {
    public boolean isFixed() {
       return isFixed;
    }
+
+   /**
+    * Sets the default type of bounding volume tree returned by {@link
+    * #getBVTree()}. The default value is {@link BVTree.Type#DEFAULT}, for
+    * which the type is determined by the mesh subclass, as described by
+    * {@link #getEffectiveBVTreeType}. If the current tree does not match the
+    * resulting type, it is cleared, and a new one is built on the next call
+    * to {@link #getBVTree()}.
+    *
+    * @param type default type of bounding volume tree
+    * @see #getDefaultBVTreeType
+    */
+   public void setDefaultBVTreeType (BVTree.Type type) {
+      if (type == null) {
+         type = BVTree.Type.DEFAULT;
+      }
+      if (type != myDefaultBVTreeType) {
+         myDefaultBVTreeType = type;
+         clearBVTreeIfTypeChanged();
+      }
+   }
+
+   /**
+    * Queries the default type of bounding volume tree returned by {@link
+    * #getBVTree()}, as described in {@link #setDefaultBVTreeType}.
+    *
+    * @return default type of bounding volume tree
+    */
+   public BVTree.Type getDefaultBVTreeType() {
+      return myDefaultBVTreeType;
+   }
+
+   /**
+    * Resolves a bounding volume tree type for this mesh. {@link
+    * BVTree.Type#OBB} and {@link BVTree.Type#AABB} are returned unchanged,
+    * while {@link BVTree.Type#DEFAULT} is mapped to a mesh-specific
+    * type. The base implementation maps it to {@code AABB}; {@link
+    * PolygonalMesh} maps it to {@code OBB} if the mesh is fixed and {@code
+    * AABB} otherwise.
+    *
+    * @param type type to resolve
+    * @return resolved type ({@code OBB} or {@code AABB})
+    */
+   public BVTree.Type resolveBVTreeType (BVTree.Type type) {
+      if (type == null || type == BVTree.Type.DEFAULT) {
+         return BVTree.Type.AABB;
+      }
+      return type;
+   }
+
+   /**
+    * Returns the type of tree returned by {@link #getBVTree()}, given the
+    * current setting of {@link #getDefaultBVTreeType} and, for
+    * {@link BVTree.Type#DEFAULT}, the state of the mesh.
+    *
+    * @return effective tree type ({@code OBB} or {@code AABB})
+    */
+   public BVTree.Type getEffectiveBVTreeType() {
+      return resolveBVTreeType (myDefaultBVTreeType);
+   }
+
+   /**
+    * Clears the current bounding volume tree, if any, if its type does not
+    * match the effective type returned by {@link #getEffectiveBVTreeType}.
+    */
+   protected void clearBVTreeIfTypeChanged() {
+      BVTree tree = getExistingBVTree();
+      if (tree != null && tree.getType() != getEffectiveBVTreeType()) {
+         clearBoundingInfo();
+      }
+   }
+
 
 
    private void augmentColors (int numc) {
@@ -986,8 +1090,15 @@ public abstract class MeshBase implements Renderable, Cloneable {
     */
    public void write (File file) throws IOException {
       GenericMeshWriter writer = new GenericMeshWriter (file);
-      writer.setFormat ("%g");
-      writer.writeMesh (this);
+      try {
+         writer.setFormat ("%g");
+         writer.writeMesh (this);
+      }
+      finally {
+         // close explicitly; relying on finalization can close the stream
+         // while writing is still in progress
+         writer.close();
+      }
    }
 
    /**
@@ -1001,8 +1112,15 @@ public abstract class MeshBase implements Renderable, Cloneable {
     */
    public void write (String filePath) throws IOException {
       GenericMeshWriter writer = new GenericMeshWriter (filePath);
-      writer.setFormat ("%g");
-      writer.writeMesh (this);
+      try {
+         writer.setFormat ("%g");
+         writer.writeMesh (this);
+      }
+      finally {
+         // close explicitly; relying on finalization can close the stream
+         // while writing is still in progress
+         writer.close();
+      }
    }
 
    /**
@@ -1034,11 +1152,18 @@ public abstract class MeshBase implements Renderable, Cloneable {
    public void write (File file, String fmtStr, boolean zeroIndexed)
       throws IOException {
       GenericMeshWriter writer = new GenericMeshWriter (file);
-      if (fmtStr != null) {
-         writer.setFormat (fmtStr);
+      try {
+         if (fmtStr != null) {
+            writer.setFormat (fmtStr);
+         }
+         writer.setZeroIndexed (zeroIndexed);
+         writer.writeMesh (this);
       }
-      writer.setZeroIndexed (zeroIndexed);
-      writer.writeMesh (this);
+      finally {
+         // close explicitly; relying on finalization can close the stream
+         // while writing is still in progress
+         writer.close();
+      }
    }
 
    /**
@@ -1739,6 +1864,7 @@ public abstract class MeshBase implements Renderable, Cloneable {
       mesh.setColorsFixed (isColorsFixed());
       mesh.setTextureCoordsFixed (isTextureCoordsFixed ());
       mesh.setColorInterpolation (getColorInterpolation());
+      mesh.setNormalRenderLen (getNormalRenderLen());
       // can't call setRenderBuffered() because that might try to compute
       // normals, which may fail since subclass clone() hasn't be called yet
       mesh.myRenderBufferedP = myRenderBufferedP;
@@ -3075,12 +3201,28 @@ public abstract class MeshBase implements Renderable, Cloneable {
 
    /**
     * Returns a bounding volume tree to be used for proximity queries involving
-    * this mesh. Subclasses should implement this method to ensure that it is
-    * thread-safe.
+    * this mesh. The tree is cached and updated as needed when the mesh
+    * changes. Its type is given by {@link #getEffectiveBVTreeType}, and
+    * is controlled by {@link #setDefaultBVTreeType}. Subclasses should
+    * implement this method to ensure that it is thread-safe.
     *
     * @return bounding volume tree
     */
    public abstract BVTree getBVTree();
+
+   /**
+    * Creates a new bounding volume tree of a specified type for this mesh.
+    * Unlike the tree returned by {@link #getBVTree()}, this tree is not
+    * cached or maintained by the mesh: if the mesh vertices are modified,
+    * the caller must call {@link BVTree#update}, and if the mesh-to-world
+    * transform changes, the caller must call {@link
+    * BVTree#setBvhToWorld}.
+    *
+    * @param type type of tree to create; {@link BVTree.Type#DEFAULT} is
+    * resolved using {@link #resolveBVTreeType}
+    * @return new bounding volume tree
+    */
+   public abstract BVTree createBVTree (BVTree.Type type);
 
    /**
     * Returns the bounding volume tree currently held by this mesh, without

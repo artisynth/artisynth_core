@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.*;
 
+import maspack.geometry.BVTree;
 import maspack.geometry.MeshBase;
 import maspack.geometry.GeometryTransformer;
 import maspack.geometry.PolygonalMesh;
@@ -51,6 +52,10 @@ public class FixedMeshBody extends MeshComponent
       AxisDrawStyle.LINE;
    protected AxisDrawStyle myAxisDrawStyle = DEFAULT_AXIS_RENDER_STYLE;
 
+   protected static final BVTree.Type DEFAULT_DEFAULT_BVTREE_TYPE =
+      BVTree.Type.DEFAULT;
+   protected BVTree.Type myDefaultBVTreeType = DEFAULT_DEFAULT_BVTREE_TYPE;
+
    public static PropertyList myProps =
       new PropertyList (FixedMeshBody.class, MeshComponent.class);
 
@@ -64,10 +69,56 @@ public class FixedMeshBody extends MeshComponent
       myProps.add (
          "axisDrawStyle", "rendering style for the frame axes",
          DEFAULT_AXIS_RENDER_STYLE);
+      myProps.add (
+         "defaultBVTreeType",
+         "type of bounding volume tree to use for the mesh",
+         DEFAULT_DEFAULT_BVTREE_TYPE);
    }
 
    public PropertyList getAllPropertyInfo() {
       return myProps;
+   }
+
+   @Override
+   protected void setMeshFromInfo () {
+      super.setMeshFromInfo();
+      MeshBase mesh = getMesh();
+      if (mesh != null) {
+         mesh.setDefaultBVTreeType (myDefaultBVTreeType);
+      }
+   }
+
+   /**
+    * Queries the default bounding volume tree type for this component's
+    * mesh. See {@link #setDefaultBVTreeType}.
+    *
+    * @return default bounding volume tree type
+    */
+   public BVTree.Type getDefaultBVTreeType() {
+      return myDefaultBVTreeType;
+   }
+
+   /**
+    * Sets the default bounding volume tree type for this component's mesh,
+    * which is applied to the mesh using {@link
+    * MeshBase#setDefaultBVTreeType}. The default value is {@link
+    * BVTree.Type#DEFAULT}, for which a fixed mesh uses an OBB tree. Setting
+    * this to {@link BVTree.Type#AABB} may be useful for large meshes, since
+    * AABB trees are faster to build.
+    *
+    * @param type default bounding volume tree type
+    */
+   public void setDefaultBVTreeType (BVTree.Type type) {
+      if (type == null) {
+         type = BVTree.Type.DEFAULT;
+      }
+      if (type != myDefaultBVTreeType) {
+         myDefaultBVTreeType = type;
+         MeshBase mesh = getMesh();
+         if (mesh != null) {
+            mesh.setDefaultBVTreeType (type);
+         }
+      }
    }
 
    /**

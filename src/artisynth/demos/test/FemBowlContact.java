@@ -7,6 +7,7 @@ import javax.swing.JSeparator;
 import artisynth.core.gui.ControlPanel;
 import artisynth.demos.tutorial.ElasticFoundationContact;
 import artisynth.core.materials.LinearElasticContact;
+import artisynth.core.materials.AreaCompliantContact;
 import artisynth.core.mechmodels.CollisionBehavior;
 import artisynth.core.femmodels.*;
 import artisynth.core.femmodels.FemModel.*;
@@ -14,6 +15,7 @@ import artisynth.core.materials.*;
 import artisynth.core.mechmodels.CollisionBehavior.ColorMapType;
 import artisynth.core.mechmodels.CollisionBehavior.Method;
 import artisynth.core.mechmodels.CollisionBehavior.VertexPenetrations;
+import artisynth.core.mechmodels.CollisionManager.*;
 import artisynth.core.mechmodels.CollisionManager;
 import artisynth.core.mechmodels.MechModel;
 import artisynth.core.mechmodels.RigidBody;
@@ -70,7 +72,9 @@ public class FemBowlContact extends RootModel {
       // default fem material and damping properties
       double massDamping = 1.0;
       double stiffnessDamping = 0.0;
-      FemMaterial mat = new LinearMaterial();
+      double E = 500000;
+      double nu = 0.33;
+      FemMaterial mat = new LinearMaterial(E, nu);
       //FemMaterial mat = new MooneyRivlinMaterial (500000, 0, 0, 0, 0, 5000000);
 
       // create the mesh for the bowl
@@ -118,6 +122,13 @@ public class FemBowlContact extends RootModel {
       cm.setDrawColorMap (ColorMapType.CONTACT_PRESSURE);
       cm.setVertexPenetrations (VertexPenetrations.FIRST_COLLIDABLE);
       cm.setContactForceLenScale (0.001);
+      cm.setColliderType (ColliderType.AJL_CONTOUR);
+
+      double L = 0.09; // layer thickness
+      ContactForceBehavior fcomp =
+         new AreaCompliantContact (/*Ka=*/10*E/L);
+      cm.setForceBehavior (fcomp);
+
       RenderProps.setSolidArrowLines (cm, 0.002, new Color (0.2f, 0.4f, 1f));
       RenderProps.setEdgeWidth (cm, 2);
       RenderProps.setEdgeColor (cm, Color.GREEN);
@@ -135,10 +146,13 @@ public class FemBowlContact extends RootModel {
       panel.addWidget ("material", ballFem);
       panel.addWidget ("particleDamping", ballFem);
       panel.addWidget ("stiffnessDamping", ballFem);
+      panel.addWidget ("forceBehavior", cm);
       panel.addWidget ("bilateralVertexContact", cm);
       panel.addWidget ("smoothVertexContacts", cm);
       panel.addWidget ("colliderType", cm);
       panel.addWidget ("vertexPenetrations", cm);
+      panel.addWidget ("vertexContactType", cm);
+      panel.addWidget ("drawContactNormals", cm);
       panel.addWidget (new JSeparator());
       panel.addWidget ("useImplicitFriction", mech);
       panel.addWidget ("warmStartLCPs", mech);

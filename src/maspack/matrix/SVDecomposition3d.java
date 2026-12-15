@@ -576,6 +576,13 @@ public class SVDecomposition3d {
          if (B.m11 + anorm == anorm) {
             B.m11 = 0;
          }
+         if (ABS (B.m01) <= tol * (ABS (B.m00) + ABS (B.m11))) {
+            // upper off-diagonal is negligible, so deflate it. Otherwise,
+            // if the lower 2x2 singular values are tiny relative to B.m00,
+            // the 3x3 step's chase barely reaches the lower block and
+            // B.m12 converges only linearly or stalls.
+            B.m01 = 0;
+         }
          if (B.m11 != 0 && B.m01 != 0) { // use full 3x3 matrix
             if (anorm + B.m00 == anorm) {
                B.m00 = 0;
@@ -661,6 +668,13 @@ public class SVDecomposition3d {
          if (B.m11 + anorm == anorm) {
             B.m11 = 0;
          }
+         if (ABS (B.m01) <= tol * (ABS (B.m00) + ABS (B.m11))) {
+            // upper off-diagonal is negligible, so deflate it. Otherwise,
+            // if the lower 2x2 singular values are tiny relative to B.m00,
+            // the 3x3 step's chase barely reaches the lower block and
+            // B.m12 converges only linearly or stalls.
+            B.m01 = 0;
+         }
          if (B.m11 != 0 && B.m01 != 0) { // use full 3x3 matrix
             if (anorm + B.m00 == anorm) {
                B.m00 = 0;
@@ -701,6 +715,7 @@ public class SVDecomposition3d {
          }
          if (++icnt >= maxIter) {
             converged = false;
+            break;
          }
       }
       sortResults();

@@ -5938,6 +5938,11 @@ public class FemFactory {
          throw new IllegalArgumentException (
             "Hex extrusion requires a quad mesh");
       }
+      if (thicknesses.length < surface.numVertices()) {
+         throw new IllegalArgumentException (
+            "thicknesses has length "+thicknesses.length+
+            "; must be >= number of surface vertices "+surface.numVertices());
+      }
 
       for (Vertex3d v : surface.getVertices()) {
          model.addNode(new FemNode3d(v.pnt));
@@ -5945,7 +5950,7 @@ public class FemFactory {
 
       Point3d newpnt = new Point3d();
       Vector3d nrm = new Vector3d();
-      for (int i = 0; i < n; i++) { 
+      for (int i = 0; i < n; i++) {
          int vIndex = 0;
          for (Vertex3d v : surface.getVertices()) {
             v.computeNormal(nrm);
@@ -6114,6 +6119,49 @@ public class FemFactory {
    public static FemModel3d createHexWedgeExtrusion(
       FemModel3d model, int n, double d, double zOffset, PolygonalMesh surface, 
       FemModel3d surfaceFem) {
+      return createHexWedgeExtrusion (
+         model, n, d, null, zOffset, surface, surfaceFem);
+   }
+
+   /**
+    * Creates a shell-based FEM model by extruding a surface mesh along the
+    * normal direction of its faces, with a layer thickness that varies with
+    * each surface vertex. Otherwise identical to {@link
+    * #createHexWedgeExtrusion(FemModel3d,int,double,double,PolygonalMesh,FemModel3d)}.
+    * 
+    * @param model model to which the elements should be added, or
+    * <code>null</code> if the model is to be created from scratch. Note that
+    * <code>model</code> must be different from <code>surfaceFem</code>
+    * @param n number of layers
+    * @param thicknesses layer thickness at each vertex of the surface mesh.
+    * Must have a length at least equal to the number of surface vertices.
+    * @param zOffset offset from the surface
+    * @param surface surface mesh to extrude
+    * @param surfaceFem FEM associated with the surface mesh, or 
+    * <code>null</code> if there is no associated FEM.
+    * @return extruded FEM model, which will be <code>model</code> if
+    * that argument is not <code>null</code>.
+    */
+   public static FemModel3d createHexWedgeExtrusionVar(
+      FemModel3d model, int n, double[] thicknesses, double zOffset,
+      PolygonalMesh surface, FemModel3d surfaceFem) {
+      if (thicknesses.length < surface.numVertices()) {
+         throw new IllegalArgumentException (
+            "thicknesses has length "+thicknesses.length+
+            "; must be >= number of surface vertices "+surface.numVertices());
+      }
+      return createHexWedgeExtrusion (
+         model, n, 0, thicknesses, zOffset, surface, surfaceFem);
+   }
+
+   /**
+    * Implements hex/wedge extrusion. If <code>thicknesses</code> is
+    * non-<code>null</code>, it gives the layer thickness at each surface
+    * vertex; otherwise, the uniform thickness <code>d</code> is used.
+    */
+   private static FemModel3d createHexWedgeExtrusion(
+      FemModel3d model, int n, double d, double[] thicknesses, double zOffset,
+      PolygonalMesh surface, FemModel3d surfaceFem) {
 
       if (model == null) {
          model = new FemModel3d();
@@ -6142,7 +6190,8 @@ public class FemFactory {
 
          for (Vertex3d v : surface.getVertices()) {
             v.computeAngleWeightedNormal(nrm);
-            newpnt.scaledAdd((l + 1) * d + zOffset, nrm, v.pnt);
+            double dv = (thicknesses != null ? thicknesses[v.getIndex()] : d);
+            newpnt.scaledAdd((l + 1) * dv + zOffset, nrm, v.pnt);
             model.addNode(new FemNode3d(newpnt));
          }
 

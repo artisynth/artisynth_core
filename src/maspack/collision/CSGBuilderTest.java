@@ -599,7 +599,7 @@ public class CSGBuilderTest extends UnitTest {
       // renumbered inputs, adding a molar pair
       PolygonalMesh molar = loadMolar();
       PolygonalMesh torus2 = loadPartner ("torus");
-      torus2.transform (SurfaceMeshIntersectorBench.randomPose (
+      torus2.transform (CSGBuilderBench.randomPose (
                            new Random (11), 0.3));
       ArrayList<PolygonalMesh[]> rpairs = new ArrayList<>();
       rpairs.addAll (Arrays.asList (pairs));
@@ -632,7 +632,7 @@ public class CSGBuilderTest extends UnitTest {
 
    static PolygonalMesh loadMolar() {
       try {
-         return SurfaceMeshIntersectorBench.loadMolar();
+         return CSGBuilderBench.loadMolar();
       }
       catch (IOException e) {
          throw new TestException ("can't load molar: "+e);
@@ -641,7 +641,7 @@ public class CSGBuilderTest extends UnitTest {
 
    static PolygonalMesh loadPartner (String type) {
       try {
-         return SurfaceMeshIntersectorBench.pairPartner (type);
+         return CSGBuilderBench.pairPartner (type);
       }
       catch (IOException e) {
          throw new TestException ("can't create partner "+type+": "+e);
@@ -650,7 +650,7 @@ public class CSGBuilderTest extends UnitTest {
 
    static PolygonalMesh makeTool (String kind) {
       try {
-         return SurfaceMeshIntersectorBench.makeTool (kind);
+         return CSGBuilderBench.makeTool (kind);
       }
       catch (IOException e) {
          throw new TestException ("can't create tool "+kind+": "+e);
@@ -674,7 +674,7 @@ public class CSGBuilderTest extends UnitTest {
       try {
          for (int i=0; i<6; i++) {
             PolygonalMesh B = loadPartner (partners[i%3]);
-            B.transform (SurfaceMeshIntersectorBench.randomPose (rand, 0.3));
+            B.transform (CSGBuilderBench.randomPose (rand, 0.3));
             for (CSGBuilder.CSGOp op : CSGBuilder.CSGOp.values()) {
                myNumChecks++;
                CSGBuilder.useSubsetTrees = true;
@@ -735,7 +735,7 @@ public class CSGBuilderTest extends UnitTest {
       String[] partners = { "self", "sheet", "torus" };
       for (int i=0; i<10; i++) {
          PolygonalMesh B = loadPartner (partners[i%3]);
-         B.transform (SurfaceMeshIntersectorBench.randomPose (rand, 0.3));
+         B.transform (CSGBuilderBench.randomPose (rand, 0.3));
          if (i % 5 == 4) {
             B = flipped (B);
          }
@@ -754,7 +754,7 @@ public class CSGBuilderTest extends UnitTest {
          bld.setMesh (molar);
          for (int k=0; k<8; k++) {
             PolygonalMesh tool = makeTool (kinds[rand.nextInt (kinds.length)]);
-            tool.transform (SurfaceMeshIntersectorBench.randomPose (rand, 0.3));
+            tool.transform (CSGBuilderBench.randomPose (rand, 0.3));
             double u = rand.nextDouble();
             CSGBuilder.CSGOp op = (u < 0.7 ? CSGBuilder.CSGOp.SUBTRACT :
                                    u < 0.9 ? CSGBuilder.CSGOp.UNION :
@@ -762,7 +762,7 @@ public class CSGBuilderTest extends UnitTest {
             if (op == CSGBuilder.CSGOp.INTERSECT) {
                tool = makeTool ("bigbox");
                tool.transform (
-                  SurfaceMeshIntersectorBench.randomPose (rand, 0.3));
+                  CSGBuilderBench.randomPose (rand, 0.3));
             }
             bld.apply (op, tool);
             checkTopology (
@@ -774,7 +774,7 @@ public class CSGBuilderTest extends UnitTest {
       }
       for (int i=0; i<8; i++) {
          PolygonalMesh plane = MeshFactory.createPlane (3, 3, 12, 12);
-         plane.transform (SurfaceMeshIntersectorBench.randomPose (rand, 0.3));
+         plane.transform (CSGBuilderBench.randomPose (rand, 0.3));
          CSGBuilder bld = newBuilder();
          checkTopology (bld, bld.clip (plane, molar, i%2 == 0), "clip "+i);
       }

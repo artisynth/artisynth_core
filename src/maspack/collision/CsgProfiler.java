@@ -9,7 +9,7 @@ package maspack.collision;
 /**
  * Accumulating phase timer for the CSG operations of {@link
  * SurfaceMeshIntersector}, used for performance analysis (e.g., by {@link
- * SurfaceMeshIntersectorBench}). Disabled by default, in which case the
+ * CSGBuilderBench}). Disabled by default, in which case the
  * timing calls do nothing. Not thread safe.
  */
 public class CsgProfiler {

@@ -35,6 +35,13 @@ public class SolidJoint extends JointBase implements CopyableComponent {
    }
 
    public SolidJoint (
+      ConnectableBody bodyA, ConnectableBody bodyB, 
+      RigidTransform3d TCW, RigidTransform3d TDW) {
+      this();
+      setBodies (bodyA, bodyB, TCW, TDW);
+   }
+
+   public SolidJoint (
       RigidBody bodyA, RigidTransform3d TCA, RigidTransform3d TDW) {
       this();
       setBodies (bodyA, TCA, null, TDW);

@@ -10,6 +10,7 @@ JAVA_TEST_PROGRAMS = \
 	AxialSpringTest \
 	BodyConnectorTest \
 	CollisionHandlerTableTest \
+	CollisionHandlerTest \
 	CollisionManagerTest \
 	CoordinateSetterTest \
         EBBeamBodyTest \

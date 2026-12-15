@@ -26,6 +26,7 @@ import artisynth.core.modelbase.ModelComponent;
 import artisynth.core.modelbase.ModelComponentBase;
 import artisynth.core.modelbase.RenderableComponent;
 import artisynth.core.modelbase.RenderableComponentBase;
+import maspack.render.RenderableUtils;
 import artisynth.core.modelbase.TransformGeometryContext;
 import artisynth.core.modelbase.TransformGeometryAction;
 import artisynth.core.modelbase.TransformableGeometry;
@@ -49,6 +50,7 @@ import maspack.properties.PropertyList;
 import maspack.render.RenderList;
 import maspack.render.RenderProps;
 import maspack.render.Renderer;
+import maspack.render.Renderer.AxisDrawStyle;
 import maspack.spatialmotion.Twist;
 import maspack.spatialmotion.Wrench;
 import maspack.util.NumberFormat;
@@ -87,7 +89,8 @@ public class FrameSpring extends Spring
    protected int myBlk11Num;
 
    // used for rendering computation
-   protected double myAxisLength = 0;
+   protected static final double DEFAULT_AXIS_LENGTH = 0;
+   protected double myAxisLength = DEFAULT_AXIS_LENGTH;
    protected RigidTransform3d myRenderFrame = new RigidTransform3d();
    protected float[] myRenderPnt1 = new float[3];
    protected float[] myRenderPnt2 = new float[3];
@@ -95,10 +98,12 @@ public class FrameSpring extends Spring
    public static final boolean DEFAULT_ENABLED = true;
    protected boolean myEnabledP = DEFAULT_ENABLED;
    
-   protected static final boolean DEFAULT_DRAW_FRAME_D = true;
-   protected boolean myDrawFrameD = DEFAULT_DRAW_FRAME_D;
-   protected static final boolean DEFAULT_DRAW_FRAME_C = true;
-   protected boolean myDrawFrameC = DEFAULT_DRAW_FRAME_C;
+   protected static final AxisDrawStyle DEFAULT_DRAW_FRAME_D =
+      AxisDrawStyle.LINE;
+   protected AxisDrawStyle myDrawFrameD = DEFAULT_DRAW_FRAME_D;
+   protected static final AxisDrawStyle DEFAULT_DRAW_FRAME_C =
+      AxisDrawStyle.LINE;
+   protected AxisDrawStyle myDrawFrameC = DEFAULT_DRAW_FRAME_C;
 
    protected static final boolean DEFAULT_USE_TRANSFORM_DC = true;
    protected boolean myUseTransformDC = DEFAULT_USE_TRANSFORM_DC;
@@ -135,13 +140,15 @@ public class FrameSpring extends Spring
                    RigidTransform3d.IDENTITY);
       myProps.add (
          "material", "spring material parameters", createDefaultMaterial(), "CE");
-      myProps.add ("axisLength * *", "length of rendered frame axes", 1f);
+      myProps.add (
+         "axisLength * *", "length of rendered frame axes",
+         DEFAULT_AXIS_LENGTH);
       myProps.addReadOnly("springForce *", "The spring force");
       myProps.add (
-         "drawFrameD", "if true, draw the D coordinate frame", 
+         "drawFrameD", "how to draw the D coordinate frame axes", 
          DEFAULT_DRAW_FRAME_D);
       myProps.add (
-         "drawFrameC", "if true, draw the C coordinate frame", 
+         "drawFrameC", "how to draw the C coordinate frame axes", 
          DEFAULT_DRAW_FRAME_C);
       myProps.add (
          "useTransformDC",
@@ -207,35 +214,110 @@ public class FrameSpring extends Spring
       }
    }
 
+   /**
+    * Queries the length used to render the C and D frame axes.
+    *
+    * @return length of the rendered frame axes
+    */
    public double getAxisLength() {
       return myAxisLength;
    }
 
+   /**
+    * Sets the length used to render the C and D frame axes. The axes are
+    * drawn only if this length is {@code > 0} (the default value is 0).
+    * Negative values are set to 0.
+    *
+    * @param len length of the rendered frame axes
+    */
    public void setAxisLength (double len) {
       myAxisLength = Math.max (0, len);
    }
 
-   public boolean getDrawFrameD() {
+   /**
+    * Queries how the axes of frame D are drawn.
+    *
+    * @return style for drawing the frame D axes
+    */
+   public AxisDrawStyle getDrawFrameD() {
       return myDrawFrameD;
    }
 
-   public void setDrawFrameD (boolean draw) {
-      myDrawFrameD = draw;
+   /**
+    * Sets how the axes of frame D are drawn. The axes are drawn only if
+    * {@code style} is not {@link AxisDrawStyle#OFF} and the {@code
+    * axisLength} property is {@code > 0}.
+    *
+    * @param style style for drawing the frame D axes
+    */
+   public void setDrawFrameD (AxisDrawStyle style) {
+      myDrawFrameD = style;
    }
 
-   
-   public void setDrawFrameC(boolean draw) {
-      myDrawFrameC = draw;
-   }
-   
-   public boolean getDrawFrameC() {
+   /**
+    * Queries how the axes of frame C are drawn.
+    *
+    * @return style for drawing the frame C axes
+    */
+   public AxisDrawStyle getDrawFrameC() {
       return myDrawFrameC;
    }
 
+   /**
+    * Sets how the axes of frame C are drawn. The axes are drawn only if
+    * {@code style} is not {@link AxisDrawStyle#OFF} and the {@code
+    * axisLength} property is {@code > 0}.
+    *
+    * @param style style for drawing the frame C axes
+    */
+   public void setDrawFrameC (AxisDrawStyle style) {
+      myDrawFrameC = style;
+   }
+
+   /**
+    * Sets the frame D axes to be drawn using {@link AxisDrawStyle#LINE} if
+    * {@code draw} is {@code true}, or not at all otherwise.
+    *
+    * @param draw if {@code true}, draw the frame D axes
+    * @deprecated Use {@link #setDrawFrameD(AxisDrawStyle)} instead.
+    */
+   @Deprecated
+   public void setDrawFrameD (boolean draw) {
+      setDrawFrameD (draw ? AxisDrawStyle.LINE : AxisDrawStyle.OFF);
+   }
+
+   /**
+    * Sets the frame C axes to be drawn using {@link AxisDrawStyle#LINE} if
+    * {@code draw} is {@code true}, or not at all otherwise.
+    *
+    * @param draw if {@code true}, draw the frame C axes
+    * @deprecated Use {@link #setDrawFrameC(AxisDrawStyle)} instead.
+    */
+   @Deprecated
+   public void setDrawFrameC (boolean draw) {
+      setDrawFrameC (draw ? AxisDrawStyle.LINE : AxisDrawStyle.OFF);
+   }
+
+   /**
+    * Sets whether this spring computes its forces from the transform
+    * {@code TDC} from frame D to frame C (the default), or from the
+    * transform {@code TCD} from frame C to frame D. In the former case, the
+    * material computes the force acting on frame C, and in the latter case
+    * the force acting on frame D.
+    *
+    * @param enable if {@code true}, compute forces using {@code TDC}
+    */
    public void setUseTransformDC (boolean enable) {
       myUseTransformDC = enable;
    }
    
+   /**
+    * Queries whether this spring computes its forces from the transform
+    * {@code TDC} instead of {@code TCD}. See {@link
+    * #setUseTransformDC}.
+    *
+    * @return {@code true} if forces are computed using {@code TDC}
+    */
    public boolean getUseTransformDC() {
       return myUseTransformDC;
    }
@@ -394,9 +476,19 @@ public class FrameSpring extends Spring
    }
 
    public void updateBounds (Vector3d pmin, Vector3d pmax) {
-      myFrameA.getPose().p.updateBounds (pmin, pmax);
-      if (myFrameB != null) {
-         myFrameB.getPose().p.updateBounds (pmin, pmax);
+      RigidTransform3d TCW = getCurrentTCW();
+      if (myDrawFrameC != AxisDrawStyle.OFF && myAxisLength > 0) {
+         RenderableUtils.updateFrameBounds (pmin, pmax, TCW, myAxisLength);
+      }
+      else {
+         TCW.p.updateBounds (pmin, pmax);
+      }
+      RigidTransform3d TDW = getCurrentTDW();
+      if (myDrawFrameD != AxisDrawStyle.OFF && myAxisLength > 0) {
+         RenderableUtils.updateFrameBounds (pmin, pmax, TDW, myAxisLength);
+      }
+      else {
+         TDW.p.updateBounds (pmin, pmax);
       }
    }
 
@@ -423,11 +515,12 @@ public class FrameSpring extends Spring
       myRenderFrame.p.get (myRenderPnt1);
 
       int lineWidth = myRenderProps.getLineWidth();
-      if (myDrawFrameC && myAxisLength > 0) {
+      if (myDrawFrameC != AxisDrawStyle.OFF && myAxisLength > 0) {
          renderer.drawAxes (
-            myRenderFrame, myAxisLength, lineWidth, isSelected());
+            myRenderFrame, myDrawFrameC, myAxisLength, lineWidth, 0,
+            isSelected());
          
-         if (myDrawFrameD) {
+         if (myDrawFrameD != AxisDrawStyle.OFF) {
             // distinguish one from the other
             Point3d pnt = new Point3d();
             pnt.transform (myRenderFrame);
@@ -459,9 +552,10 @@ public class FrameSpring extends Spring
       myRenderFrame.mul (myTDB);
       myRenderFrame.p.get (myRenderPnt2);
          
-      if (myDrawFrameD && myAxisLength > 0) {
+      if (myDrawFrameD != AxisDrawStyle.OFF && myAxisLength > 0) {
          renderer.drawAxes (
-            myRenderFrame, myAxisLength, lineWidth, isSelected());
+            myRenderFrame, myDrawFrameD, myAxisLength, lineWidth, 0,
+            isSelected());
       }
 
       renderer.drawLine (
@@ -477,10 +571,24 @@ public class FrameSpring extends Spring
       return new RotAxisFrameMaterial();
    }
 
+   /**
+    * Queries the material that determines this spring's restoring forces.
+    *
+    * @return frame material for this spring
+    */
    public FrameMaterial getMaterial() {
       return myMaterial;
    }
    
+   /**
+    * Sets the material that determines this spring's restoring forces. The
+    * material is copied, so that subsequent changes to {@code mat} will not
+    * affect this spring; changes should instead be made to the material
+    * returned by {@link #getMaterial}. If {@code mat} is {@code null}, the
+    * spring produces no forces.
+    *
+    * @param mat frame material for this spring
+    */
    public <T extends FrameMaterial> void setMaterial (T mat) {
       FrameMaterial oldMat = myMaterial;
       T newMat = (T)MaterialBase.updateMaterial (
@@ -584,17 +692,7 @@ public class FrameSpring extends Spring
    }
 
    public void setFrames (Frame frameA, Frame frameB, RigidTransform3d TDW) {
-      RigidTransform3d TCA = new RigidTransform3d();
-      RigidTransform3d TDB = new RigidTransform3d();
-      
-      TCA.mulInverseLeft(frameA.getPose(), TDW);
-      if (frameB != null) {
-         TDB.mulInverseLeft(frameB.getPose(), TDW);
-      }
-      else {
-         TDB.set (TDW);
-      }
-      setFrames (frameA, TCA, frameB, TDB);
+      setFrames (frameA, frameB, TDW, TDW);
    }
    
    public void setFrames (Frame frameA, RigidTransform3d T1A,
@@ -603,6 +701,21 @@ public class FrameSpring extends Spring
       myTCA = new RigidTransform3d (T1A);
       myFrameB = frameB;
       myTDB = new RigidTransform3d (T2B);
+   }
+   
+   public void setFrames (
+      Frame frameA, Frame frameB, RigidTransform3d TCW, RigidTransform3d TDW) {
+      RigidTransform3d TCA = new RigidTransform3d();
+      RigidTransform3d TDB = new RigidTransform3d();
+      
+      TCA.mulInverseLeft(frameA.getPose(), TCW);
+      if (frameB != null) {
+         TDB.mulInverseLeft(frameB.getPose(), TDW);
+      }
+      else {
+         TDB.set (TDW);
+      }
+      setFrames (frameA, TCA, frameB, TDB);
    }
    
    public Wrench getSpringForce() {
@@ -1539,6 +1652,37 @@ public class FrameSpring extends Spring
          return true;
       }
       else if (scanAndStoreReference (rtok, "frameB", tokens)) {
+         return true;
+      }
+      else if (rtok.ttype == ReaderTokenizer.TT_WORD &&
+               (rtok.sval.equals ("drawFrameD") ||
+                rtok.sval.equals ("drawFrameC"))) {
+         // handle legacy files in which these properties were boolean
+         String name = rtok.sval;
+         rtok.scanToken ('=');
+         String word = rtok.scanWord();
+         AxisDrawStyle style;
+         if (word.equals ("true")) {
+            style = AxisDrawStyle.LINE;
+         }
+         else if (word.equals ("false")) {
+            style = AxisDrawStyle.OFF;
+         }
+         else {
+            try {
+               style = AxisDrawStyle.valueOf (word);
+            }
+            catch (IllegalArgumentException e) {
+               throw new IOException (
+                  "Illegal value '"+word+"' for "+name+", "+rtok);
+            }
+         }
+         if (name.equals ("drawFrameD")) {
+            setDrawFrameD (style);
+         }
+         else {
+            setDrawFrameC (style);
+         }
          return true;
       }
       rtok.pushBack();

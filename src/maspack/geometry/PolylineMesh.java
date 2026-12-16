@@ -508,7 +508,14 @@ public class PolylineMesh extends MeshBase {
             myBVTreeValid = true;
          }
          else if (!myBVTreeValid) {
-            tree.update();
+            if (tree.getType() == BVTree.Type.OBB) {
+               // OBBTree.update() only enlarges the existing boxes (see
+               // PolygonalMesh.getBVTree()), so rebuild the tree instead.
+               tree.build (this);
+            }
+            else {
+               tree.update();
+            }
             myBVTreeValid = true;
          }
          return tree;

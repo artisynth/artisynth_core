@@ -3638,11 +3638,11 @@ public class PolygonalMesh extends MeshBase {
             myBVTreeUpdated = true;
          }
          else if (!myBVTreeUpdated) {
-            if (isFixed) {
-               // Vertices of a fixed mesh change only through explicit edits
-               // (e.g., a non-rigid transformGeometry). update() only
-               // enlarges the existing boxes, which then stay loose and make
-               // later queries much slower, so rebuild the tree instead.
+            if (tree.getType() == BVTree.Type.OBB) {
+               // OBBTree.update() only enlarges the existing boxes, which then
+               // stay loose after vertex changes (e.g., a non-rigid
+               // transformGeometry) and make later queries much slower, so
+               // rebuild the tree instead.
                tree.build (this);
             }
             else {

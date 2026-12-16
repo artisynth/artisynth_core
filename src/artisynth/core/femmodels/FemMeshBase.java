@@ -152,6 +152,7 @@ public abstract class FemMeshBase extends SkinMeshBase {
          mesh.setFixed (false);
          mesh.setColorsFixed (false);
          mesh.setColorInterpolation (getColorInterpolation());
+         mesh.setNormalRenderLen (getNormalRenderLen());
       }
    }
    

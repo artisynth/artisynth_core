@@ -12,6 +12,7 @@ import java.util.Random;
 import java.util.Collection;
 
 import maspack.geometry.OBB.Method;
+import maspack.matrix.Matrix3d;
 import maspack.matrix.Point3d;
 import maspack.matrix.RigidTransform3d;
 import maspack.matrix.Vector2d;
@@ -26,7 +27,20 @@ import maspack.util.RandomGenerator;
 public class OBBTree extends BVTree {
    private OBB root;
 
-   private ElemData[] elemData;
+   // Build workspace for the Covariance method, valid only during build().
+   // Element data is stored in flat arrays indexed by element number;
+   // myIdxs is a permutation of element numbers that is partitioned in
+   // place, so that each node corresponds to a contiguous range [lo,hi).
+   private Boundable[] myElems;
+   private double[] myCents;    // element centroids, 3 per element
+   private double[] myCovs;     // element covariances, 6 per element
+                                // (m00, m11, m22, m01, m02, m12)
+   private double[] myWeights;  // element covariance weights (e.g., area)
+   private Point3d[] myPnts;    // element points
+   private int[] myPntStarts;   // start of each element's points in myPnts
+   private int[] myIdxs;        // element permutation
+   private int[] myUpperIdxs;   // partition workspace
+   private int[] myLowerIdxs;   // partition workspace
 
    private Point3d meanCentroid = new Point3d();
    private Point3d tmpPnt = new Point3d();
@@ -123,13 +137,213 @@ public class OBBTree extends BVTree {
       if (elems.length < 50) {
          setMaxLeafElements (1);
       }
-      elemData = new ElemData[num];
-      for (int i = 0; i < num; i++) {
-         ElemData edata = new ElemData (elems[i], i);
-         elems[i].computeCentroid (edata.myCentroid);
-         elemData[i] = edata;
+      if (myMethod == Method.Covariance && num > 0) {
+         buildUsingCovariance (elems, num);
       }
-      root = computeOBBNode (elemData, num, null);
+      else {
+         ElemData[] elemData = new ElemData[num];
+         for (int i = 0; i < num; i++) {
+            ElemData edata = new ElemData (elems[i], i);
+            elems[i].computeCentroid (edata.myCentroid);
+            elemData[i] = edata;
+         }
+         root = computeOBBNode (elemData, num, null);
+      }
+   }
+
+   /**
+    * Builds the tree using the Covariance method. This gives the same
+    * result as computeOBBNode(), but computes element centroids,
+    * covariances and points once, instead of once per tree level, and
+    * partitions elements in place.
+    */
+   private void buildUsingCovariance (Boundable[] elems, int num) {
+      myElems = elems;
+      myCents = new double[3*num];
+      myCovs = new double[6*num];
+      myWeights = new double[num];
+      myPntStarts = new int[num+1];
+      myIdxs = new int[num];
+      myUpperIdxs = new int[num];
+      myLowerIdxs = new int[num];
+      Point3d cent = new Point3d();
+      Matrix3d C = new Matrix3d();
+      int npnts = 0;
+      for (int i=0; i<num; i++) {
+         Boundable elem = elems[i];
+         double w = elem.computeCovariance (C);
+         if (w < 0) {
+            throw new IllegalArgumentException (
+               "Cannot create OBB: boundable type "+elem.getClass()+
+               " does not implement computeCovariance()");
+         }
+         int n = elem.numPoints();
+         if (n <= 0) {
+            throw new IllegalArgumentException (
+               "Cannot create OBB: boundable type "+elem.getClass()+
+               " does not contain any points");
+         }
+         elem.computeCentroid (cent);
+         myCents[3*i  ] = cent.x;
+         myCents[3*i+1] = cent.y;
+         myCents[3*i+2] = cent.z;
+         myCovs[6*i  ] = C.m00;
+         myCovs[6*i+1] = C.m11;
+         myCovs[6*i+2] = C.m22;
+         myCovs[6*i+3] = C.m01;
+         myCovs[6*i+4] = C.m02;
+         myCovs[6*i+5] = C.m12;
+         myWeights[i] = w;
+         myPntStarts[i] = npnts;
+         npnts += n;
+         myIdxs[i] = i;
+      }
+      myPntStarts[num] = npnts;
+      myPnts = new Point3d[npnts];
+      for (int i=0; i<num; i++) {
+         Boundable elem = elems[i];
+         int k = myPntStarts[i];
+         int n = myPntStarts[i+1]-k;
+         for (int j=0; j<n; j++) {
+            myPnts[k+j] = elem.getPoint (j);
+         }
+      }
+      try {
+         root = buildNode (0, num, null);
+      }
+      finally {
+         myElems = null;
+         myCents = null;
+         myCovs = null;
+         myWeights = null;
+         myPnts = null;
+         myPntStarts = null;
+         myIdxs = null;
+         myUpperIdxs = null;
+         myLowerIdxs = null;
+      }
+   }
+
+   /**
+    * Sets the transform and bounds of an OBB for the elements myIdxs[lo,hi),
+    * using the same computations as OBB.set() with the Covariance method.
+    */
+   private void setNodeUsingCovariance (OBB node, int lo, int hi) {
+      Matrix3d C = new Matrix3d();
+      Point3d cent = new Point3d();
+      Point3d centElem = new Point3d();
+      Point3d max = new Point3d (-INF, -INF, -INF);
+      Point3d min = new Point3d (INF, INF, INF);
+
+      // covariance and weighted centroid
+      double[] covs = myCovs;
+      double[] cents = myCents;
+      double c00 = 0, c11 = 0, c22 = 0, c01 = 0, c02 = 0, c12 = 0;
+      double size = 0;
+      for (int i=lo; i<hi; i++) {
+         int e = myIdxs[i];
+         int k = 6*e;
+         c00 += covs[k  ];
+         c11 += covs[k+1];
+         c22 += covs[k+2];
+         c01 += covs[k+3];
+         c02 += covs[k+4];
+         c12 += covs[k+5];
+         double w = myWeights[e];
+         size += w;
+         centElem.set (cents[3*e], cents[3*e+1], cents[3*e+2]);
+         cent.scaledAdd (w, centElem);
+      }
+      C.m00 = c00;
+      C.m11 = c11;
+      C.m22 = c22;
+      C.m01 = c01;
+      C.m02 = c02;
+      C.m12 = c12;
+      C.m10 = c01;
+      C.m20 = c02;
+      C.m21 = c12;
+      cent.scale (1.0/size);
+      C.addScaledOuterProduct (-size, cent, cent);
+      node.setTransform (C, cent);
+
+      // bounds with respect to the OBB axes
+      Point3d xpnt = new Point3d();
+      RigidTransform3d X = node.myX;
+      Point3d[] pnts = myPnts;
+      for (int i=lo; i<hi; i++) {
+         int e = myIdxs[i];
+         for (int j=myPntStarts[e]; j<myPntStarts[e+1]; j++) {
+            xpnt.inverseTransform (X, pnts[j]);
+            xpnt.updateBounds (min, max);
+         }
+      }
+      node.setWidthsAndCenter (min, max, myMargin);
+   }
+
+   /**
+    * Recursively builds the node for elements myIdxs[lo,hi), using the same
+    * splitting rules as computeOBBNode().
+    */
+   private OBB buildNode (int lo, int hi, OBB parent) {
+      int num = hi-lo;
+      OBB node = new OBB ();
+      setNodeUsingCovariance (node, lo, hi);
+      node.setParent (parent);
+      node.getSortedAxes (obbAxes);
+
+      if (num > myMaxLeafElements) { // subdivide the box
+         double[] cents = myCents;
+         int[] idxs = myIdxs;
+         Point3d cent = new Point3d();
+         meanCentroid.setZero();
+         for (int i=lo; i<hi; i++) {
+            int e = idxs[i];
+            cent.set (cents[3*e], cents[3*e+1], cents[3*e+2]);
+            meanCentroid.add (cent);
+         }
+         meanCentroid.scale (1 / (double)num);
+
+         int[] upper = myUpperIdxs;
+         int[] lower = myLowerIdxs;
+         int numU = 0;
+         int numL = 0;
+         // start with long axis
+         int axisIdx = 0;
+         do {
+            numU = 0;
+            numL = 0;
+            Vector3d axis = obbAxes[axisIdx];
+            for (int i=lo; i<hi; i++) {
+               int e = idxs[i];
+               cent.set (cents[3*e], cents[3*e+1], cents[3*e+2]);
+               tmpPnt.sub (cent, meanCentroid);
+               if (axis.dot (tmpPnt) >= 0) {
+                  upper[numU++] = e;
+               }
+               else {
+                  lower[numL++] = e;
+               }
+            }
+            axisIdx++;  // potentially move to next axis
+         } while (axisIdx < 3 && (numL == 0 || numU == 0) );
+
+         if (numU < num && numL < num) {
+            System.arraycopy (upper, 0, idxs, lo, numU);
+            System.arraycopy (lower, 0, idxs, lo+numU, numL);
+            OBB nodeU = buildNode (lo, lo+numU, node);
+            OBB nodeL = buildNode (lo+numU, hi, node);
+            node.addChild (nodeL);
+            node.addChild (nodeU);
+            return node;
+         }
+      }
+      Boundable[] elems = new Boundable[num];
+      for (int i=lo; i<hi; i++) {
+         elems[i-lo] = myElems[myIdxs[i]];
+      }
+      node.setElements (elems);
+      return node;
    }
 
    private OBB computeOBBNode (
@@ -265,6 +479,13 @@ public class OBBTree extends BVTree {
 
    public void update() {
       updateRecursively (getRoot());
+   }
+
+   /**
+    * {@inheritDoc}
+    */
+   public BVTree.Type getType() {
+      return BVTree.Type.OBB;
    }
 
 }

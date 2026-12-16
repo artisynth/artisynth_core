@@ -21,6 +21,7 @@ import artisynth.core.modelbase.TransformGeometryAction;
 import artisynth.core.modelbase.TransformGeometryContext;
 import artisynth.core.modelbase.TransformableGeometry;
 import artisynth.core.util.ScanToken;
+import maspack.geometry.BVTree;
 import maspack.geometry.GeometryTransformer;
 import maspack.geometry.MassDistribution;
 import maspack.geometry.MeshBase;
@@ -65,6 +66,10 @@ public class RigidMeshComp extends DynamicMeshComponent
       MassDistribution.DEFAULT;
    protected MassDistribution myMassDistribution = DEFAULT_MASS_DISTRIBUTION;
 
+   protected static final BVTree.Type DEFAULT_DEFAULT_BVTREE_TYPE =
+      BVTree.Type.DEFAULT;
+   protected BVTree.Type myDefaultBVTreeType = DEFAULT_DEFAULT_BVTREE_TYPE;
+
    public static PropertyList myProps = new PropertyList(
       RigidMeshComp.class, MeshComponent.class);
 
@@ -87,6 +92,10 @@ public class RigidMeshComp extends DynamicMeshComponent
          "isCollidable isCollidable setIsCollidable", 
          "controls whether or not the mesh is collidable", 
          DEFAULT_IS_COLLIDABLE);
+      myProps.add (
+         "defaultBVTreeType",
+         "type of bounding volume tree to use for the mesh",
+         DEFAULT_DEFAULT_BVTREE_TYPE);
    }
    
    public RigidMeshComp() {
@@ -138,6 +147,9 @@ public class RigidMeshComp extends DynamicMeshComponent
       super.setMeshFromInfo();
       updateMeshVolume();
       MeshBase mesh = getMesh();
+      if (mesh != null) {
+         mesh.setDefaultBVTreeType (myDefaultBVTreeType);
+      }
       if (myMassDistribution == MassDistribution.DEFAULT ||
           (mesh != null && !mesh.supportsMassDistribution (myMassDistribution))) {
          myMassDistribution = getDefaultMassDistribution (mesh);
@@ -146,6 +158,39 @@ public class RigidMeshComp extends DynamicMeshComponent
 
    public PropertyList getAllPropertyInfo() {
       return myProps;
+   }
+
+   /**
+    * Queries the default bounding volume tree type for this component's
+    * mesh. See {@link #setDefaultBVTreeType}.
+    *
+    * @return default bounding volume tree type
+    */
+   public BVTree.Type getDefaultBVTreeType() {
+      return myDefaultBVTreeType;
+   }
+
+   /**
+    * Sets the default bounding volume tree type for this component's mesh,
+    * which is applied to the mesh using {@link
+    * MeshBase#setDefaultBVTreeType}. The default value is {@link
+    * BVTree.Type#DEFAULT}, for which a fixed mesh uses an OBB tree. Setting
+    * this to {@link BVTree.Type#AABB} may be useful for large meshes, since
+    * AABB trees are faster to build.
+    *
+    * @param type default bounding volume tree type
+    */
+   public void setDefaultBVTreeType (BVTree.Type type) {
+      if (type == null) {
+         type = BVTree.Type.DEFAULT;
+      }
+      if (type != myDefaultBVTreeType) {
+         myDefaultBVTreeType = type;
+         MeshBase mesh = getMesh();
+         if (mesh != null) {
+            mesh.setDefaultBVTreeType (type);
+         }
+      }
    }
 
    /**

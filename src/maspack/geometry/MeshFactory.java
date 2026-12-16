@@ -2417,6 +2417,254 @@ public class MeshFactory {
    }
    
    /**
+    * Creates an icosahedral spherical cap with a specified radius. This is an
+    * open mesh defined by intersecting an icosahedral sphere with a plane
+    * defined by a polar angle {@code phi} and returning either the upper or
+    * lower portion, depending on the argument {@code upper}. The vertices
+    * along the cap boundary are formed either from edge intersections between
+    * the plane and the sphere, or by moving existing vertices to the boundary,
+    * depending on which results in the best quality triangulation.  If {@code
+    * phi <= 0} or {@code phi >= pi}, the plane does not intersect the sphere
+    * (or does so only at a point), and so the result is either an empty mesh,
+    * or an entire sphere, depending on {@code upper}.
+    *
+    * @param r radius of the sphere
+    * @param divisions number of icosahedeal divisions
+    * @param phi polar angle (radians) defining the plane with which the sphere
+    * is intersected, with 0 and pi corresponding to the top and bottom of the
+    * sphere, respectively.
+    * @param upper if {@code true}, returns the upper part of the sphere/plane
+    * intersection
+    * @return created cap mesh
+    */
+   public static PolygonalMesh createIcosahedralSphericalCap (
+      double r, int divisions, double phi, boolean upper) {
+
+      // create the sphere
+      PolygonalMesh sphere = createIcosahedralSphere (r, divisions);
+      // rotate so that an original icosahedral vertex lies at the north pole,
+      // making caps about the z axis (approximately) 5-fold symmetric
+      double t = (1 + Math.sqrt(5)) / 2;
+      sphere.transform (
+         new RigidTransform3d (0, 0, 0,  0, -Math.atan2(1, t), 0));
+
+      if (phi <= 0) {
+         return upper ? new PolygonalMesh() : sphere;
+      }
+      else if (phi >= Math.PI) {
+         return upper ? sphere : new PolygonalMesh();
+      }
+      double z0 = r*Math.cos(phi);     // height of the cutting plane
+      double rho0 = r*Math.sin(phi);   // radius of the boundary circle
+      int nverts = sphere.numVertices();
+
+      // signed distances of each vertex from the plane
+      double[] dist = new double[nverts];
+      for (int i=0; i<nverts; i++) {
+         dist[i] = sphere.getVertex(i).pnt.z - z0;
+      }
+      // vertices (numerically) on the plane are snapped by default
+      boolean[] snapped = new boolean[nverts];
+      double ptol = 100*EPS*r;
+      for (int i=0; i<nverts; i++) {
+         if (Math.abs(dist[i]) <= ptol) {
+            dist[i] = 0;
+            snapped[i] = true;
+         }
+      }
+      // snap vertices close to the plane onto the boundary circle, if this
+      // avoids creating sliver triangles. A vertex is snapped if, for some
+      // incident edge crossing the plane, the crossing point lies within a
+      // fraction snapTol of the vertex. Snapping is done greedily, starting
+      // with the vertices closest (in this sense) to the plane.
+      double snapTol = 0.4;
+      double[] snapParam = new double[nverts];
+      PriorityQueue<Integer> queue = new PriorityQueue<>(
+         (i0, i1) -> Double.compare (snapParam[i0], snapParam[i1]));
+      for (int i=0; i<nverts; i++) {
+         snapParam[i] = computeSnapParam (sphere.getVertex(i), dist);
+         if (snapParam[i] < snapTol) {
+            queue.add (i);
+         }
+      }
+      while (!queue.isEmpty()) {
+         int i = queue.poll();
+         Vertex3d vtx = sphere.getVertex(i);
+         // recompute the snap parameter, since neighbors may have been snapped
+         if (computeSnapParam (vtx, dist) >= snapTol ||
+             snapWouldFlattenFace (vtx, dist)) {
+            continue;
+         }
+         dist[i] = 0;
+         snapped[i] = true;
+      }
+      // signs: +1 (above), -1 (below), 0 (on the plane)
+      int keep = upper ? 1 : -1;
+      int[] sign = new int[nverts];
+      for (int i=0; i<nverts; i++) {
+         sign[i] = (dist[i] == 0 ? 0 : (dist[i] > 0 ? 1 : -1));
+      }
+
+      PolygonalMesh mesh = new PolygonalMesh();
+      int[] newVertexIdxs = new int[nverts];
+      Arrays.fill (newVertexIdxs, -1);
+      HashMap<Long,Integer> edgeVertexIdxs = new HashMap<>();
+      ArrayList<Integer> poly = new ArrayList<>(4);
+      for (Face face : sphere.getFaces()) {
+         int[] vidxs = face.getVertexIndices();
+         int nin = 0;
+         int nout = 0;
+         for (int k=0; k<3; k++) {
+            int s = sign[vidxs[k]];
+            if (s == keep) {
+               nin++;
+            }
+            else if (s == -keep) {
+               nout++;
+            }
+         }
+         if (nin == 0) {
+            continue; // face is entirely excluded
+         }
+         // clip the face against the plane, collecting the indices of the
+         // resulting polygon in the new mesh
+         poly.clear();
+         for (int k=0; k<3; k++) {
+            int i0 = vidxs[k];
+            int i1 = vidxs[(k+1)%3];
+            if (sign[i0] != -keep) {
+               poly.add (getCapVertex (
+                  mesh, sphere, i0, snapped[i0], newVertexIdxs, z0, rho0));
+            }
+            if (sign[i0]*sign[i1] == -1) {
+               poly.add (getCapEdgeVertex (
+                  mesh, sphere, i0, i1, dist, edgeVertexIdxs, z0, rho0));
+            }
+         }
+         if (poly.size() == 3) {
+            mesh.addFace (poly.get(0), poly.get(1), poly.get(2));
+         }
+         else if (poly.size() == 4) {
+            // split along the shorter diagonal
+            Point3d p0 = mesh.getVertex(poly.get(0)).pnt;
+            Point3d p1 = mesh.getVertex(poly.get(1)).pnt;
+            Point3d p2 = mesh.getVertex(poly.get(2)).pnt;
+            Point3d p3 = mesh.getVertex(poly.get(3)).pnt;
+            if (p0.distance(p2) <= p1.distance(p3)) {
+               mesh.addFace (poly.get(0), poly.get(1), poly.get(2));
+               mesh.addFace (poly.get(0), poly.get(2), poly.get(3));
+            }
+            else {
+               mesh.addFace (poly.get(0), poly.get(1), poly.get(3));
+               mesh.addFace (poly.get(1), poly.get(2), poly.get(3));
+            }
+         }
+         else {
+            throw new InternalErrorException (
+               "Clipped face has "+poly.size()+" vertices");
+         }
+      }
+      return mesh;
+   }
+
+   /**
+    * Computes, for a vertex, the minimum fractional distance to the plane
+    * crossing point along all incident edges that cross the plane, or
+    * infinity if there are no crossing edges.
+    */
+   private static double computeSnapParam (Vertex3d vtx, double[] dist) {
+      double d0 = dist[vtx.getIndex()];
+      double min = Double.POSITIVE_INFINITY;
+      if (d0 == 0) {
+         return min;
+      }
+      Iterator<HalfEdge> it = vtx.getIncidentHalfEdges();
+      while (it.hasNext()) {
+         double d1 = dist[it.next().tail.getIndex()];
+         if (d0*d1 < 0) {
+            double s = Math.abs(d0)/(Math.abs(d0)+Math.abs(d1));
+            if (s < min) {
+               min = s;
+            }
+         }
+      }
+      return min;
+   }
+
+   /**
+    * Returns true if snapping a vertex to the plane would cause any of its
+    * incident faces to have all its vertices on the plane.
+    */
+   private static boolean snapWouldFlattenFace (Vertex3d vtx, double[] dist) {
+      Iterator<HalfEdge> it = vtx.getIncidentHalfEdges();
+      while (it.hasNext()) {
+         HalfEdge he = it.next();
+         // he.head == vtx; the third vertex is he.next.head
+         if (dist[he.tail.getIndex()] == 0 && dist[he.next.head.getIndex()] == 0) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   /**
+    * Projects a point onto the circle of radius rho0 lying in the plane z =
+    * z0, along a radial direction from the z axis.
+    */
+   private static void projectToCapBoundary (
+      Point3d pnt, double z0, double rho0) {
+      double rho = Math.hypot (pnt.x, pnt.y);
+      if (rho == 0) {
+         pnt.set (rho0, 0, z0);
+      }
+      else {
+         pnt.set (pnt.x*rho0/rho, pnt.y*rho0/rho, z0);
+      }
+   }
+
+   /**
+    * Returns the index in the cap mesh of an original sphere vertex, adding it
+    * if necessary.
+    */
+   private static int getCapVertex (
+      PolygonalMesh mesh, PolygonalMesh sphere, int i, boolean snapped,
+      int[] newVertexIdxs, double z0, double rho0) {
+      if (newVertexIdxs[i] == -1) {
+         Point3d pnt = new Point3d (sphere.getVertex(i).pnt);
+         if (snapped) {
+            projectToCapBoundary (pnt, z0, rho0);
+         }
+         newVertexIdxs[i] = mesh.numVertices();
+         mesh.addVertex (pnt);
+      }
+      return newVertexIdxs[i];
+   }
+
+   /**
+    * Returns the index in the cap mesh of the vertex formed by intersecting
+    * the plane with the sphere edge (i0, i1), adding it if necessary.
+    */
+   private static int getCapEdgeVertex (
+      PolygonalMesh mesh, PolygonalMesh sphere, int i0, int i1,
+      double[] dist, HashMap<Long,Integer> edgeVertexIdxs,
+      double z0, double rho0) {
+      long key = (i0 < i1 ?
+                  ((long)i0 << 32) | i1 : ((long)i1 << 32) | i0);
+      Integer idx = edgeVertexIdxs.get (key);
+      if (idx == null) {
+         double s = dist[i0]/(dist[i0]-dist[i1]);
+         Point3d pnt = new Point3d();
+         pnt.combine (
+            1-s, sphere.getVertex(i0).pnt, s, sphere.getVertex(i1).pnt);
+         projectToCapBoundary (pnt, z0, rho0);
+         idx = mesh.numVertices();
+         mesh.addVertex (pnt);
+         edgeVertexIdxs.put (key, idx);
+      }
+      return idx;
+   }
+   
+   /**
     * Return an array of the indices of the top rim vertices of a hemisphere,
     * sorted by angle about the z axis.
     */
@@ -4454,54 +4702,16 @@ public class MeshFactory {
 
    }
    
+   /**
+    * Fills all the holes of a mesh, using a {@link MeshHoleFiller} with its
+    * default settings.
+    *
+    * @param mesh mesh whose holes are to be filled
+    * @return {@code true} if the mesh is closed afterward
+    */
    public static boolean fillHoles(PolygonalMesh mesh) {
-
-      ArrayList<HalfEdge> heList = findBorderEdges(mesh);
-
-      while (heList.size() > 0) {
-         ArrayList<Vertex3d> vtxList = new ArrayList<Vertex3d>();
-
-         // get last half edge and remove from list
-         HalfEdge he = heList.get(heList.size() - 1);
-         heList.remove(heList.size() - 1);
-
-         Vertex3d head = he.getHead();
-         Vertex3d tail = he.getTail();
-         vtxList.add(tail);
-
-         boolean found = true;
-         while (head != tail && found == true) {
-            Iterator<HalfEdge> it = tail.getIncidentHalfEdges();
-            found = false;
-            while (it.hasNext()) {
-               HalfEdge next = it.next();
-               if (heList.contains(next)) {
-                  he = next;
-                  tail = next.tail;
-                  vtxList.add(tail);
-                  heList.remove(he);
-                  found = true;
-                  break;
-               }
-            }
-         }
-
-         if (head == tail) {
-            // triangulate
-            for (int k=2; k<vtxList.size(); k++) {
-              mesh.addFace (vtxList.get(0), vtxList.get(k-1),  vtxList.get(k));
-            }
-            // old code: did not triangulate
-            // Vertex3d[] vtxArray = new Vertex3d[vtxList.size()];
-            // for (int i = 0; i < vtxArray.length; i++) {
-            //    vtxArray[vtxArray.length - 1 - i] = vtxList.get(i);
-            // }
-            // mesh.addFace(vtxList.toArray(new Vertex3d[vtxList.size()]));
-         } else {
-            return false;
-         }
-
-      }
+      MeshHoleFiller filler = new MeshHoleFiller();
+      filler.fillHoles (mesh);
       return mesh.isClosed();
    }
 

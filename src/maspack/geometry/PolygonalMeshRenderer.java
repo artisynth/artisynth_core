@@ -715,6 +715,9 @@ public class PolygonalMeshRenderer extends MeshRendererBase {
       if (mesh.hasColors()) {
          renderer.setVertexColorMixing (savedColorMixing);
       }
+      if (!featureSelection) {
+         renderNormals (renderer, props, highlight);
+      }
 
       renderer.popModelMatrix();
    }

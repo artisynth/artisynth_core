@@ -321,20 +321,49 @@ public class Polygon3dCalc {
    public static int numOutsideAmbiguous = 0;
 
    /**
+    * Computes the length of the segment p0-p1 when projected onto the
+    * plane used by {@link #computeArea}.
+    */
+   double projectedLength (Vector3d p0, Vector3d p1) {
+      switch (myPlane) {
+         case YZ: {
+            return Math.hypot (p1.y-p0.y, p1.z-p0.z);
+         }
+         case ZX: {
+            return Math.hypot (p1.z-p0.z, p1.x-p0.x);
+         }
+         case XY: {
+            return Math.hypot (p1.x-p0.x, p1.y-p0.y);
+         }
+         default: {
+            throw new InternalErrorException (
+               "Unimplemented plane type "+myPlane);
+         }
+      }
+   }
+
+   /**
     * Return 1 if pn is inside (to the left of) the directed line segment
     * defined by p0-p1, 0 if it is outside, and -1 if this cannot
     * be determined within atol.
+    *
+    * <p>{@code atol} is a distance tolerance: the result is ambiguous if
+    * the (projected) distance of pn from the line through p0-p1 is within
+    * atol. Treating atol as an area tolerance instead would make all tests
+    * ambiguous for triangles whose area is below atol, regardless of their
+    * shape.
     */
    int insideEdge (Point3d pn, Point3d p0, Point3d p1, double atol) {
 
       double area;
 
       area = computeArea (p0, p1, pn);
-      if (area < -atol) {
+      double tol = atol*projectedLength (p0, p1);
+      if (area < -tol) {
          // definitely a right turn
          return 0;
       }
-      else if (area > atol) {
+      else if (area > tol) {
          // definitely a left turn
          return 1;
       }

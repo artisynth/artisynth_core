@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import maspack.geometry.BVFeatureQuery;
 import maspack.geometry.Face;
 import maspack.geometry.HalfEdge;
+import maspack.geometry.MeshBase;
 import maspack.geometry.PolygonalMesh;
 import maspack.geometry.TriangleIntersector;
 import maspack.geometry.Vertex3d;
@@ -117,6 +118,20 @@ public class SurfaceMeshCollider implements AbstractCollider {
       ArrayList<PenetratingPoint> cpps,
       PenetrationRegion region, 
       PolygonalMesh otherMesh) {
+      collideVerticesWithFaces (
+         cpps, region, otherMesh, VertexContactType.NEAREST_FACE);
+   }
+
+   /*
+    * For each penetrating vertex, find the opposing face, as determined by
+    * contactType, and add a corresponding new element to the list of
+    * ContactPenetratingPoints
+    */
+   public static void collideVerticesWithFaces (
+      ArrayList<PenetratingPoint> cpps,
+      PenetrationRegion region, 
+      PolygonalMesh otherMesh,
+      VertexContactType contactType) {
       
       BVFeatureQuery query = new BVFeatureQuery();
       Vector2d uv = new Vector2d();
@@ -124,14 +139,145 @@ public class SurfaceMeshCollider implements AbstractCollider {
       Vector3d disp = new Vector3d();
       Point3d wpnt = new Point3d();
 
+      boolean castRays = (contactType == VertexContactType.VERTEX_NORMAL_RAY);
       PenetratingPoint cpp;
       for (Vertex3d vtx : region.myVertices) {
          vtx.getWorldPoint (wpnt);
-         Face face = query.nearestFaceToPoint (nearPnt, uv, otherMesh, wpnt);
-         disp.sub (nearPnt, wpnt);
-         cpp = new PenetratingPoint (vtx, face, uv, nearPnt, disp, region);
+         cpp = null;
+         if (castRays) {
+            cpp = castVertexNormalRay (query, vtx, wpnt, otherMesh, region);
+         }
+         if (cpp == null) {
+            Face face = query.nearestFaceToPoint (nearPnt, uv, otherMesh, wpnt);
+            disp.sub (nearPnt, wpnt);
+            cpp = new PenetratingPoint (vtx, face, uv, nearPnt, disp, region);
+            if (castRays) {
+               // ray missed; use the face normal as the contact normal
+               face.getWorldNormal (cpp.normal);
+            }
+         }
          cpps.add (cpp);
       }
+      if (castRays && correctedRayNormals) {
+         recastWithCorrectedNormals (
+            cpps, cpps.size()-region.myVertices.size(), otherMesh, query);
+      }
+   }
+
+   // EXPERIMENTAL: recompute ray normals with penetrating vertices
+   // replaced by their first-pass hit points
+   public static boolean correctedRayNormals = true;
+
+   static void recastWithCorrectedNormals (
+      ArrayList<PenetratingPoint> cpps, int idx0,
+      PolygonalMesh otherMesh, BVFeatureQuery query) {
+
+      HashMap<Vertex3d,Point3d> projected = new HashMap<>();
+      for (int i=idx0; i<cpps.size(); i++) {
+         PenetratingPoint cpp = cpps.get(i);
+         projected.put (cpp.vertex, cpp.position);
+      }
+      Vector3d nrm = new Vector3d();
+      Point3d wpnt = new Point3d();
+      for (int i=idx0; i<cpps.size(); i++) {
+         PenetratingPoint cpp = cpps.get(i);
+         Vertex3d vtx = cpp.vertex;
+         nrm.setZero();
+         java.util.Iterator<HalfEdge> it = vtx.getIncidentHalfEdges();
+         while (it.hasNext()) {
+            HalfEdge he = it.next();
+            nrm.angleWeightedCrossAdd (
+               correctedPos (he.getTail(), projected),
+               correctedPos (he.getHead(), projected),
+               correctedPos (he.getNext().getHead(), projected));
+         }
+         if (nrm.normSquared() == 0) {
+            continue;
+         }
+         nrm.normalize();
+         nrm.negate();
+         vtx.getWorldPoint (wpnt);
+         PenetratingPoint newCpp = castRay (
+            query, vtx, wpnt, nrm, otherMesh, cpp.region);
+         if (newCpp != null) {
+            cpps.set (i, newCpp);
+         }
+      }
+   }
+
+   private static Point3d correctedPos (
+      Vertex3d vtx, HashMap<Vertex3d,Point3d> projected) {
+      Point3d pos = projected.get (vtx);
+      return pos != null ? pos : vtx.getWorldPoint();
+   }
+
+   // maximum number of faces with non-opposing normals that a vertex normal
+   // ray can pass through before the cast is considered to have missed
+   private static final int MAX_RAY_SKIPS = 4;
+
+   /**
+    * Casts a ray from a penetrating vertex along its negative world vertex
+    * normal (angle-weighted), and returns a penetrating point for the first
+    * face of {@code otherMesh} which is hit at a non-negative distance and
+    * whose normal opposes the vertex normal. Faces that do not oppose the
+    * vertex normal are passed through. The point's position, face and coords
+    * are given by the hit, its normal is set to the negative vertex normal,
+    * and its distance to the ray distance.
+    *
+    * @param query query object used for the ray cast
+    * @param vtx penetrating vertex
+    * @param wpnt position of {@code vtx} in world coordinates
+    * @param otherMesh opposing mesh
+    * @param region region associated with the vertex, or {@code null}
+    * @return penetrating point, or {@code null} if no acceptable
+    * face was found
+    */
+   static PenetratingPoint castVertexNormalRay (
+      BVFeatureQuery query, Vertex3d vtx, Point3d wpnt,
+      PolygonalMesh otherMesh, PenetrationRegion region) {
+
+      Vector3d dir = new Vector3d();
+      if (!vtx.computeAngleWeightedNormal (dir)) {
+         return null;
+      }
+      MeshBase mesh = vtx.getMesh();
+      if (mesh != null) {
+         mesh.transformToWorld (dir);
+      }
+      dir.negate();
+      return castRay (query, vtx, wpnt, dir, otherMesh, region);
+   }
+
+   static PenetratingPoint castRay (
+      BVFeatureQuery query, Vertex3d vtx, Point3d wpnt, Vector3d dir,
+      PolygonalMesh otherMesh, PenetrationRegion region) {
+
+      Point3d hitPnt = new Point3d();
+      Vector3d duv = new Vector3d();
+      Vector3d fnrm = new Vector3d();
+      double tol = 1e-10*otherMesh.getRadius();
+      double tmin = 0;
+      for (int k=0; k<MAX_RAY_SKIPS; k++) {
+         Face face = query.nearestFaceAlongLine (
+            hitPnt, duv, otherMesh, wpnt, dir, tmin, Double.POSITIVE_INFINITY);
+         if (face == null) {
+            return null;
+         }
+         face.getWorldNormal (fnrm);
+         if (fnrm.dot (dir) > 0) {
+            // face normal opposes the vertex normal; accept
+            Vector2d uv = new Vector2d (duv.y, duv.z);
+            Vector3d disp = new Vector3d();
+            disp.sub (hitPnt, wpnt);
+            PenetratingPoint cpp = 
+               new PenetratingPoint (vtx, face, uv, hitPnt, disp, region);
+            cpp.normal.set (dir);
+            cpp.distance = duv.x;
+            return cpp;
+         }
+         tmin = duv.x + tol;
+      }
+      return null;
    }
 
    /*

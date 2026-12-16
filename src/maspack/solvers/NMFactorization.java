@@ -915,7 +915,6 @@ public class NMFactorization {
     */
    protected void normalizeFactors (MatrixNd W, MatrixNd H) {
       if (myNormalization == Normalization.NONE) {
-         System.out.println("No normalization applied");
          return;
       }
       VectorNd w = new VectorNd (myNumRows);

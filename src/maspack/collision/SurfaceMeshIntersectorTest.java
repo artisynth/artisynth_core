@@ -10,6 +10,7 @@ import maspack.util.*;
 import maspack.matrix.*;
 import maspack.geometry.*;
 import maspack.geometry.io.*;
+import maspack.render.RenderableUtils;
 import maspack.geometry.MeshFactory.VertexMap;
 import maspack.geometry.MeshFactory.FaceType ;
 import maspack.collision.SurfaceMeshIntersector.FaceCalculator;
@@ -1013,9 +1014,90 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       testContacts (mesh0, mesh1, tinfo);
    }      
 
+   /**
+    * True if CSG uses the new engine with the mesh offset perturbation,
+    * and the perturbation decided at least one predicate ({@code
+    * numDegenerate > 0}) for the CSG mesh in question: then flush and
+    * touching faces may be resolved without the zero-volume walls that
+    * penetration regions include, and the mesh area may be less than the
+    * region area.
+    */
+   private boolean offsetResolvesFlushFaces (int numDegenerate) {
+      return (SurfaceMeshIntersector.csgUseNewEngine && CSGBuilder.csgOffset &&
+              numDegenerate > 0);
+   }
+
+   /**
+    * Returns the total area of the faces of each mesh that may lie in the
+    * plane of an overlapping face of the other mesh (each vertex not
+    * certified off that plane by the orient3d float filter). This bounds
+    * the area of the flush walls that the offset perturbation can remove,
+    * and so gives a floor for the one-sided area checks.
+    */
+   static double flushFaceArea (PolygonalMesh mesh0, PolygonalMesh mesh1) {
+      return (flushFaceArea0 (mesh0, mesh1) + flushFaceArea0 (mesh1, mesh0));
+   }
+
+   private static Point3d[] worldVertices (Face f) {
+      Point3d[] p = new Point3d[3];
+      for (int i=0; i<3; i++) {
+         p[i] = new Point3d (f.getVertex(i).getWorldPoint());
+      }
+      return p;
+   }
+
+   private static double[] bounds (Point3d[] p) {
+      double[] b = new double[] {
+         Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY,
+         Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+         Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY };
+      for (Point3d q : p) {
+         for (int j=0; j<3; j++) {
+            b[j] = Math.min (b[j], q.get(j));
+            b[j+3] = Math.max (b[j+3], q.get(j));
+         }
+      }
+      return b;
+   }
+
+   private static double flushFaceArea0 (
+      PolygonalMesh meshA, PolygonalMesh meshB) {
+      int nb = meshB.numFaces();
+      Point3d[][] pb = new Point3d[nb][];
+      double[][] bb = new double[nb][];
+      for (int k=0; k<nb; k++) {
+         pb[k] = worldVertices (meshB.getFace(k));
+         bb[k] = bounds (pb[k]);
+      }
+      double area = 0;
+      for (Face f : meshA.getFaces()) {
+         Point3d[] pa = worldVertices (f);
+         double[] ba = bounds (pa);
+         for (int k=0; k<nb; k++) {
+            double[] b = bb[k];
+            if (ba[0] > b[3] || ba[1] > b[4] || ba[2] > b[5] ||
+                b[0] > ba[3] || b[1] > ba[4] || b[2] > ba[5]) {
+               continue;
+            }
+            Point3d[] q = pb[k];
+            boolean flush = true;
+            for (int i=0; i<3 && flush; i++) {
+               flush = (CSGPredicates.orient3dFilter (
+                           q[0], q[1], q[2], pa[i]) == 0);
+            }
+            if (flush) {
+               area += f.computeArea();
+               break;
+            }
+         }
+      }
+      return area;
+   }
+
    private double checkCSGMeshArea (
       String csgOp, PolygonalMesh mesh, SurfaceMeshIntersector smi,
-      List<PenetrationRegion> regions0, List<PenetrationRegion> regions1) {
+      List<PenetrationRegion> regions0, List<PenetrationRegion> regions1,
+      int numDegenerate, double flushArea) {
 
       // make sure area matches
       double area = 0;
@@ -1025,9 +1107,31 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       for (PenetrationRegion r : regions1) {
          area += r.getArea();
       }
+      if (smi.getReconditionTol() > 0) {
+         // CSG cleanup removes zero-volume sheets (such as walls between
+         // flush faces) that the region areas include, so areas need not
+         // match
+         return area;
+      }
       double meshArea = mesh.computeArea();
       double atol = 1e-12*area;
-      if (Math.abs(meshArea-area) > atol) {
+      if (offsetResolvesFlushFaces (numDegenerate)) {
+         // flush faces, which the region areas include as zero-volume
+         // walls, are resolved without them, so the mesh area may be less,
+         // but by no more than the area of the possibly flush faces
+         if (meshArea > area+atol) {
+            throw new TestException (
+               csgOp + " mesh area=" + meshArea +
+               " exceeds region area=" + area + " tol=" + atol);
+         }
+         if (meshArea < area-flushArea-atol) {
+            throw new TestException (
+               csgOp + " mesh area=" + meshArea +
+               " below region area=" + area + " minus flush face area=" +
+               flushArea + " tol=" + atol);
+         }
+      }
+      else if (Math.abs(meshArea-area) > atol) {
          throw new TestException (
             csgOp + " mesh area=" + meshArea +
             ", region area=" + area + " tol=" + atol);
@@ -1145,6 +1249,8 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
    protected SurfaceMeshIntersector createIntersector() {
       SurfaceMeshIntersector smi = new SurfaceMeshIntersector();
       smi.setSilent (getSilent());
+      smi.setReconditionTol (
+         reconTolerance.value <= 0 ? 0 : reconTolerance.value);
       return smi;
    }
    
@@ -1188,6 +1294,7 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       PolygonalMesh imesh = null;
       PolygonalMesh umesh = null;
       PolygonalMesh dmesh = null;
+      int ideg = 0, udeg = 0, ddeg = 0; // numDegenerate for each mesh
       ContactInfo cinfo = null;
       ContactInfo uinfo = null;
       ContactInfo dinfo = null;
@@ -1216,17 +1323,21 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
          }
 
          if (contours.size() > 0 && checkIntersectionMesh) {
+            // region infos are also needed by the checks below
             cinfo = smi.findRegions (RegionType.INSIDE, RegionType.INSIDE);
             imesh = smi.createCSGMesh (cinfo);
+            ideg = smi.csgNumDegenerate();
             checkMeshTopology ("Intersection", imesh, checkIntersectionTopology);
             if (checkUnionMesh) {
                uinfo = smi.findRegions (RegionType.OUTSIDE, RegionType.OUTSIDE);
                umesh = smi.createCSGMesh (uinfo);
+               udeg = smi.csgNumDegenerate();
                checkMeshTopology ("Union", umesh, checkUnionTopology);
             }
             if (checkDifferenceMesh) {
                dinfo = smi.findRegions (RegionType.OUTSIDE, RegionType.INSIDE);
                dmesh = smi.createCSGMesh (dinfo);
+               ddeg = smi.csgNumDegenerate();
                checkMeshTopology ("Difference", dmesh, checkDifferenceTopology);
             }
             
@@ -1337,11 +1448,16 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
                   cinfo.myRegions1, foundContours, mesh1, smi, true);
             }
             if (imesh != null) {
+               double flushArea =
+                  (offsetResolvesFlushFaces (ideg+udeg+ddeg) ?
+                   flushFaceArea (mesh0, mesh1) : 0);
                double iarea = checkCSGMeshArea (
-                  "Intersection", imesh, smi, cinfo.myRegions0, cinfo.myRegions1);
+                  "Intersection", imesh, smi, cinfo.myRegions0, cinfo.myRegions1,
+                  ideg, flushArea);
                if (umesh != null) {
                   double uarea = checkCSGMeshArea (
-                     "Union", umesh, smi, uinfo.myRegions0, uinfo.myRegions1);
+                     "Union", umesh, smi, uinfo.myRegions0, uinfo.myRegions1,
+                     udeg, flushArea);
                   double meshArea = 0;
                   double combinedArea = 0;
                   if (cinfo.myRegions0.size() > 0) {
@@ -1351,7 +1467,12 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
                      meshArea += mesh1.computeArea();
                   }
                   double atol = 1e-12*meshArea;
-                  if (Math.abs(iarea+uarea-meshArea) > atol) {
+                  double aerr = iarea+uarea-meshArea;
+                  boolean relaxed = offsetResolvesFlushFaces (ideg+udeg);
+                  // each of the two meshes may lose up to flushArea
+                  if (relaxed ?
+                      (aerr > atol || aerr < -2*flushArea-atol) :
+                      Math.abs(aerr) > atol) {
                      System.out.println ("iarea=" + iarea);
                      System.out.println ("uarea=" + uarea);
                      throw new TestException (
@@ -1363,7 +1484,7 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
                if (dmesh != null) {
                   double darea = checkCSGMeshArea (
                      "Difference", dmesh, smi, 
-                     dinfo.myRegions0, dinfo.myRegions1);
+                     dinfo.myRegions0, dinfo.myRegions1, ddeg, flushArea);
                }
             }
          }
@@ -3399,7 +3520,6 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
 
       scollider.meshIntersector.numClosestIntersectionCalls = 0;
       scollider.meshIntersector.numRobustClosestIntersectionCalls = 0;
-      scollider.meshIntersector.tot = 0;
 
       System.out.println ("SurfaceMeshCollider ...");
       FunctionTimer timer = new FunctionTimer();
@@ -3428,7 +3548,6 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       System.out.println (
          "numRobustClosestIntersectionCalls = " +
          scollider.meshIntersector.numRobustClosestIntersectionCalls);
-      System.out.println ("tot = " + scollider.meshIntersector.tot);
    }
 
    private void runTestProblem (String fileName) {
@@ -3447,7 +3566,582 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       testContacts (mesh0, mesh1, tinfo);
    }
 
+   // ------------------------------------------------------------------
+   // Randomized tests of CSG operations on degenerate configurations.
+   //
+   // The meshes are constructed so that their faces, edges and vertices
+   // coincide exactly (flush faces, collinear overlapping edges, coincident
+   // vertices, shared coplanar walls), and cascaded operations are used to
+   // produce ill-conditioned inputs. Random rigid poses are then applied to
+   // both meshes together, so that the degeneracies persist up to round-off,
+   // and small perturbations are added to probe either side of the
+   // intersector's tolerances.
+   // ------------------------------------------------------------------
+
+   int myDegenNumPoses = 3;
+   int myDegenNumFailures = 0;
+   int myDegenNumChecks = 0;
+   String myDegenFirstFailure = null;
+   boolean myDegenSaveFailures = false;
+
+   public void setDegenNumPoses (int num) {
+      myDegenNumPoses = num;
+   }
+
+   public void setDegenSaveFailures (boolean enable) {
+      myDegenSaveFailures = enable;
+   }
+
+   private RigidTransform3d randomPose() {
+      RigidTransform3d T = new RigidTransform3d();
+      T.R.setRandom();
+      T.p.set (
+         RandomGenerator.nextDouble (-1, 1),
+         RandomGenerator.nextDouble (-1, 1),
+         RandomGenerator.nextDouble (-1, 1));
+      return T;
+   }
+
+   /**
+    * Returns a small random perturbation magnitude, which is zero half of
+    * the time, and otherwise chosen to lie below, near, or above the
+    * intersector's position tolerance.
+    */
+   private double randomPerturbation (double size) {
+      double[] mags = new double[] { 1e-15, 1e-13, 1e-10 };
+      if (RandomGenerator.nextBoolean()) {
+         return 0;
+      }
+      double mag = mags[RandomGenerator.nextInt (mags.length)]*size;
+      return RandomGenerator.nextBoolean() ? mag : -mag;
+   }
+
+   /**
+    * Translates a mesh by a random perturbation along a random coordinate
+    * axis.
+    */
+   private double perturbMesh (PolygonalMesh mesh, double size) {
+      Vector3d del = new Vector3d();
+      double mag = randomPerturbation (size);
+      del.set (RandomGenerator.nextInt (3), mag);
+      if (mag != 0) {
+         mesh.transform (new RigidTransform3d (del.x, del.y, del.z));
+      }
+      return mag;
+   }
+
+   private static double pick (double... vals) {
+      return vals[RandomGenerator.nextInt (vals.length)];
+   }
+
+   /**
+    * Creates a box mesh with bounds [lo, hi] and a given resolution.
+    */
+   private PolygonalMesh createBox (
+      Point3d lo, Point3d hi, int nx, int ny, int nz) {
+      Point3d cen = new Point3d();
+      cen.add (lo, hi);
+      cen.scale (0.5);
+      return MeshFactory.createBox (
+         hi.x-lo.x, hi.y-lo.y, hi.z-lo.z, cen, nx, ny, nz);
+   }
+
+   /**
+    * Creates a prism whose cross section is an annular sector between
+    * angles ang0 and ang1, with inner and outer radii r0 and r1, extending
+    * from zlo to zhi. The inner boundary is a straight chord, so the cross
+    * section is convex. Sectors with the same angles have exactly the same
+    * radial walls.
+    */
+   private PolygonalMesh createSector (
+      double ang0, double ang1, double r0, double r1,
+      double zlo, double zhi, int narc) {
+      double[] xy = new double[2*(narc+2)];
+      int k = 0;
+      // inner chord
+      xy[k++] = r0*Math.cos(ang1);
+      xy[k++] = r0*Math.sin(ang1);
+      xy[k++] = r0*Math.cos(ang0);
+      xy[k++] = r0*Math.sin(ang0);
+      // outer arc
+      for (int i=0; i<narc; i++) {
+         double ang = ang0 + i*(ang1-ang0)/(narc-1);
+         if (i == 0) {
+            ang = ang0;
+         }
+         else if (i == narc-1) {
+            ang = ang1;
+         }
+         xy[k++] = r1*Math.cos(ang);
+         xy[k++] = r1*Math.sin(ang);
+      }
+      PolygonalMesh mesh = MeshFactory.createPrism (xy, zhi-zlo);
+      // createPrism is centered on z = 0; set z values exactly
+      for (Vertex3d vtx : mesh.getVertices()) {
+         vtx.pnt.z = (vtx.pnt.z > 0 ? zhi : zlo);
+      }
+      mesh.notifyVertexPositionsModified();
+      return mesh;
+   }
+
+   private int numDuplicateOrStaleVertices (PolygonalMesh mesh) {
+      int num = 0;
+      Set<Vertex3d> seen =
+         Collections.newSetFromMap (new IdentityHashMap<Vertex3d,Boolean>());
+      for (int i=0; i<mesh.numVertices(); i++) {
+         Vertex3d vtx = mesh.getVertex(i);
+         if (!seen.add (vtx) || vtx.getIndex() != i) {
+            num++;
+         }
+      }
+      return num;
+   }
+
+   private String meshProblems (PolygonalMesh mesh) {
+      if (mesh == null) {
+         return "null";
+      }
+      StringBuilder sb = new StringBuilder();
+      if (mesh.hasOpenEdges()) {
+         sb.append (" openEdges");
+      }
+      if (mesh.hasNonManifoldEdges()) {
+         sb.append (" nonManifoldEdges");
+      }
+      if (mesh.hasNonManifoldVertices()) {
+         sb.append (" nonManifoldVertices");
+      }
+      if (mesh.hasIsolatedVertices()) {
+         sb.append (" isolatedVertices");
+      }
+      if (numDuplicateOrStaleVertices (mesh) > 0) {
+         sb.append (" duplicateVertices");
+      }
+      return sb.toString().trim();
+   }
+
+   // if set (-Ddegen.dump=dir), inputs of the degenerate tests are written
+   // to dir with an index, for running other CSG implementations on them
+   private static String myDegenDumpDir = System.getProperty ("degen.dump");
+   private PrintWriter myDegenDumpIndex = null;
+   private int myDegenDumpCount = 0;
+   private double myDegenOpTime = 0; // total time in CSG ops (sec)
+
+   private void degenDump (String name, PolygonalMesh mesh) {
+      try {
+         mesh.write (new File (myDegenDumpDir, name+".obj"), "%.17g", false);
+      }
+      catch (IOException e) {
+         throw new RuntimeException (e);
+      }
+   }
+
+   private void degenDumpIndex (String line) {
+      try {
+         if (myDegenDumpIndex == null) {
+            myDegenDumpIndex = new PrintWriter (
+               new FileWriter (new File (myDegenDumpDir, "index.txt")));
+         }
+      }
+      catch (IOException e) {
+         throw new RuntimeException (e);
+      }
+      myDegenDumpIndex.println (line);
+      myDegenDumpIndex.flush();
+   }
+
+   /**
+    * Dumps a single test pair as id_A.obj, id_B.obj, with index line
+    * "pair id volTol checkUnion label".
+    */
+   private void degenDumpPair (
+      String label, PolygonalMesh mesh0, PolygonalMesh mesh1,
+      double volTol, boolean checkUnion) {
+      String id = String.format ("p%05d", myDegenDumpCount++);
+      degenDump (id+"_A", mesh0);
+      degenDump (id+"_B", mesh1);
+      degenDumpIndex ("pair "+id+" "+volTol+" "+checkUnion+" "+label);
+   }
+
+   /**
+    * Writes the inputs and results of one checkDegenCSG call to the
+    * "results" subdirectory of the dump directory, in the format read by
+    * DegenCheck (a harness outside this test).
+    */
+   private void degenDumpResults (
+      String label, PolygonalMesh mesh0, PolygonalMesh mesh1,
+      PolygonalMesh[] results, double volTol, boolean checkUnion) {
+      File rdir = new File (myDegenDumpDir, "results");
+      rdir.mkdirs();
+      String id = String.format ("r%05d", myDegenDumpResultCount++);
+      try {
+         if (myDegenDumpCheck == null) {
+            myDegenDumpCheck = new PrintWriter (
+               new FileWriter (new File (rdir, "check.txt")));
+         }
+         int nops = checkUnion ? 3 : 2;
+         for (int i=0; i<nops; i++) {
+            if (results[i] == null) {
+               myDegenDumpCheck.println ("error "+id+" "+label+": null result");
+               myDegenDumpCheck.flush();
+               return;
+            }
+         }
+         String[] ops = { "D", "I", "U" };
+         mesh0.write (new File (rdir, id+"_A.obj"), "%.17g", false);
+         mesh1.write (new File (rdir, id+"_B.obj"), "%.17g", false);
+         for (int i=0; i<nops; i++) {
+            results[i].write (
+               new File (rdir, id+"_"+ops[i]+".obj"), "%.17g", false);
+         }
+         myDegenDumpCheck.println (
+            "case "+id+" "+volTol+" "+checkUnion+" "+label);
+         myDegenDumpCheck.flush();
+      }
+      catch (IOException e) {
+         throw new RuntimeException (e);
+      }
+   }
+
+   private PrintWriter myDegenDumpCheck = null;
+   private int myDegenDumpResultCount = 0;
+
+   private PolygonalMesh myDegenLastSaved = null;
+   private int myDegenNumSaved = 0;
+
+   private void degenFailure (
+      String label, String msg, PolygonalMesh mesh0, PolygonalMesh mesh1) {
+      myDegenNumFailures++;
+      String str = label + ": " + msg;
+      if (myDegenFirstFailure == null) {
+         myDegenFirstFailure = str;
+      }
+      if (myDegenSaveFailures && mesh0 != myDegenLastSaved) {
+         // save each failing mesh pair once
+         myDegenLastSaved = mesh0;
+         String prefix = "degenCSGFail" + (myDegenNumSaved++);
+         try {
+            mesh0.write (new File (prefix+"_A.obj"), "%.17g", false);
+            mesh1.write (new File (prefix+"_B.obj"), "%.17g", false);
+            System.out.println ("saved " + prefix + ": " + label);
+         }
+         catch (IOException e) {
+            e.printStackTrace();
+         }
+      }
+      if (!mySilentP) {
+         System.out.println ("FAIL " + str);
+      }
+   }
+
+   /**
+    * Returns a reconditioned copy of {@code mesh} if it is closed and has
+    * ill-conditioned triangles, or else the mesh itself.
+    */
+   private PolygonalMesh reconditionedInput (PolygonalMesh mesh, double tol) {
+      MeshReconditioner recon = new MeshReconditioner (tol);
+      if (!mesh.isTriangular() || mesh.hasOpenEdges() ||
+          !recon.hasBadTriangles (mesh)) {
+         return mesh;
+      }
+      PolygonalMesh copy = mesh.copy();
+      copy.setMeshToWorld (mesh.getMeshToWorld());
+      recon.recondition (copy);
+      return copy;
+   }
+
+   /**
+    * Computes the difference, intersection and union of two meshes, checks
+    * that each is closed and manifold, and checks the volume identities
+    * vol(A-B) + vol(A&B) = vol(A) and vol(A|B) = vol(A) + vol(B) - vol(A&B).
+    * Returns the difference mesh, or null if it could not be computed.
+    */
+   private PolygonalMesh checkDegenCSG (
+      String label, PolygonalMesh mesh0, PolygonalMesh mesh1,
+      double reconTol, double volTol, boolean checkUnion) {
+
+      if (reconTol > 0) {
+         // inputs may be ill-conditioned (e.g., tJunctionCubeTest), and
+         // the intersector reconditions only its outputs
+         double tol = reconTol*Math.max (
+            RenderableUtils.getRadius (mesh0),
+            RenderableUtils.getRadius (mesh1));
+         mesh0 = reconditionedInput (mesh0, tol);
+         mesh1 = reconditionedInput (mesh1, tol);
+      }
+
+      PolygonalMesh[] results = new PolygonalMesh[3];
+      String[] names = new String[] { "difference", "intersection", "union" };
+      int nops = (checkUnion ? 3 : 2);
+      for (int i=0; i<nops; i++) {
+         myDegenNumChecks++;
+         SurfaceMeshIntersector smi = new SurfaceMeshIntersector();
+         smi.setReconditionTol (reconTol);
+         smi.setWriteErrorFiles (false);
+         long t0 = System.nanoTime();
+         try {
+            switch (i) {
+               case 0: results[i] = smi.findDifference01 (mesh0, mesh1); break;
+               case 1: results[i] = smi.findIntersection (mesh0, mesh1); break;
+               case 2: results[i] = smi.findUnion (mesh0, mesh1); break;
+            }
+         }
+         catch (Exception e) {
+            degenFailure (label, names[i]+" threw "+e, mesh0, mesh1);
+            results[i] = null;
+            continue;
+         }
+         finally {
+            myDegenOpTime += (System.nanoTime()-t0)/1e9;
+         }
+         String problems = meshProblems (results[i]);
+         if (!mySilentP) {
+            String counts = smi.csgCountsString();
+            if (!counts.equals (csgZeroCounts)) {
+               System.out.println ("CSG " + names[i] + " " + counts);
+            }
+         }
+         if (problems.length() > 0) {
+            degenFailure (label, names[i]+": "+problems, mesh0, mesh1);
+         }
+      }
+      if (myDegenDumpDir != null) {
+         degenDumpResults (label, mesh0, mesh1, results, volTol, checkUnion);
+      }
+      // output reconditioning moves vertices by up to its tolerance, which
+      // changes volumes by O(reconTol*area), so the identities can only
+      // hold to a tolerance that grows with reconTol
+      volTol = Math.max (volTol, 0.1*reconTol);
+      double vol0 = mesh0.computeVolume();
+      double vol1 = mesh1.computeVolume();
+      if (results[0] != null && results[1] != null) {
+         double volD = results[0].computeVolume();
+         double volI = results[1].computeVolume();
+         if (Math.abs (volD + volI - vol0) > volTol) {
+            degenFailure (
+               label, "vol(A-B)+vol(A&B)-vol(A)="+(volD+volI-vol0),
+               mesh0, mesh1);
+         }
+         if (results[2] != null) {
+            double volU = results[2].computeVolume();
+            if (Math.abs (volU - vol0 - vol1 + volI) > volTol) {
+               degenFailure (
+                  label, "vol(A|B)-vol(A)-vol(B)+vol(A&B)="+
+                  (volU-vol0-vol1+volI), mesh0, mesh1);
+            }
+         }
+      }
+      return results[0];
+   }
+
+   /**
+    * Boxes whose faces, edges and vertices coincide with those of a
+    * subdivided unit box, including thin slabs.
+    */
+   private void flushBoxTest (int poseNum, double reconTol) {
+      int res = RandomGenerator.nextInt (1, 3);
+      PolygonalMesh mesh0 = createBox (
+         new Point3d (-0.5, -0.5, -0.5), new Point3d (0.5, 0.5, 0.5),
+         res, res, res);
+      Point3d lo = new Point3d();
+      Point3d hi = new Point3d();
+      int nflush = 0;
+      for (int j=0; j<3; j++) {
+         double l = pick (-0.5, -0.5, -0.25, -0.7, 0.0);
+         double h = pick (0.5, 0.5, 0.25, 0.8, 0.0);
+         if (RandomGenerator.nextInt (4) == 0) {
+            // thin slab
+            l = pick (-0.5, 0.0, 0.1);
+            h = l + 0.03;
+         }
+         if (h <= l) {
+            h = l + 0.3;
+         }
+         if (l == -0.5 || h == 0.5) {
+            nflush++;
+         }
+         lo.set (j, l);
+         hi.set (j, h);
+      }
+      if (nflush == 0) {
+         hi.z = 0.5; // ensure at least one flush face
+      }
+      PolygonalMesh mesh1 = createBox (
+         lo, hi, RandomGenerator.nextInt (1, 3),
+         RandomGenerator.nextInt (1, 3), RandomGenerator.nextInt (1, 3));
+      double del = perturbMesh (mesh1, 1.0);
+      RigidTransform3d T = randomPose();
+      mesh0.transform (T);
+      mesh1.transform (T);
+      String label = "flushBox pose "+poseNum+" lo="+lo.toString("%g")+
+         " hi="+hi.toString("%g")+" del="+del+" recon="+reconTol;
+      if (myDegenDumpDir != null) {
+         degenDumpPair (label, mesh0, mesh1, 1e-10, true);
+      }
+      checkDegenCSG (label, mesh0, mesh1, reconTol, 1e-10, true);
+   }
+
+   /**
+    * A cascade of differences, removing from a box a ring of annular sector
+    * prisms whose tops are flush with the top of the box, and whose
+    * neighbors share radial walls exactly or overlap slightly. This
+    * resembles the construction of recesses and produces increasingly
+    * ill-conditioned meshes.
+    */
+   private void sectorCascadeTest (int poseNum, double reconTol) {
+      PolygonalMesh mesh0 = createBox (
+         new Point3d (-1, -1, -0.5), new Point3d (1, 1, 0.5), 2, 2, 1);
+      RigidTransform3d T = randomPose();
+      mesh0.transform (T);
+      String cid = null;
+      if (myDegenDumpDir != null) {
+         // cascade dumped as id_base.obj and id_s<k>.obj, with index lines
+         // "cascade id" and "step id k volTol checkUnion label"
+         cid = String.format ("c%05d", myDegenDumpCount++);
+         degenDump (cid+"_base", mesh0);
+         degenDumpIndex ("cascade "+cid);
+      }
+      int nsectors = RandomGenerator.nextInt (4, 7);
+      double angStart = RandomGenerator.nextDouble (0, Math.PI);
+      double dang = RandomGenerator.nextDouble (0.3, 0.7);
+      double r0 = pick (0.3, 0.4);
+      double r1 = pick (0.7, 0.8, 1.0); // 1.0 is flush with box sides
+      for (int i=0; i<nsectors; i++) {
+         double ang0 = angStart + i*dang;
+         double ang1 = ang0 + dang;
+         if (RandomGenerator.nextInt (3) == 0) {
+            ang0 -= 0.05; // overlap the previous sector
+         }
+         double depth = pick (0.1, 0.2, 0.2, 0.3);
+         double ztop = pick (0.5, 0.5, 0.6); // 0.5 is flush with box top
+         PolygonalMesh mesh1 = createSector (
+            ang0, ang1, r0, r1, 0.5-depth, ztop, RandomGenerator.nextInt (2, 4));
+         double del = perturbMesh (mesh1, 1.0);
+         mesh1.transform (T);
+         String label = "sectorCascade pose "+poseNum+" step "+i+
+            " del="+del+" recon="+reconTol;
+         if (cid != null) {
+            degenDump (cid+"_s"+i, mesh1);
+            degenDumpIndex (
+               "step "+cid+" "+i+" "+1e-9+" "+(i%2 == 0)+" "+label);
+         }
+         PolygonalMesh diff = checkDegenCSG (
+            label, mesh0, mesh1, reconTol, 1e-9, i%2 == 0);
+         if (diff == null || !diff.isClosed() || !diff.isManifold()) {
+            if (cid != null) {
+               // keep dumping the remaining sectors (and keep the random
+               // sequence) by continuing with the previous mesh
+               continue;
+            }
+            break;
+         }
+         mesh0 = diff;
+      }
+   }
+
+   /**
+    * A box whose sharp edge contains a T-junction patched with two
+    * zero-area triangles, as can be produced by CSG operations, intersected
+    * with a box sharing that edge.
+    */
+   private void tJunctionCubeTest (int poseNum, double reconTol) {
+      // build a unit box, then insert a T-junction on the edge from
+      // (-0.5,-0.5,0.5) to (0.5,-0.5,0.5)
+      PolygonalMesh cube = createBox (
+         new Point3d (-0.5, -0.5, -0.5), new Point3d (0.5, 0.5, 0.5), 1, 1, 1);
+      ArrayList<Point3d> pnts = new ArrayList<Point3d>();
+      for (Vertex3d vtx : cube.getVertices()) {
+         pnts.add (new Point3d (vtx.pnt));
+      }
+      ArrayList<int[]> faces = new ArrayList<int[]>();
+      for (Face f : cube.getFaces()) {
+         faces.add (f.getVertexIndices());
+      }
+      int a = -1, b = -1;
+      for (int i=0; i<pnts.size(); i++) {
+         Point3d p = pnts.get(i);
+         if (p.y == -0.5 && p.z == 0.5) {
+            if (p.x == -0.5) a = i; else b = i;
+         }
+      }
+      int fi1 = -1, fi2 = -1, c = -1, d = -1;
+      for (int fi=0; fi<faces.size(); fi++) {
+         int[] f = faces.get(fi);
+         for (int k=0; k<3; k++) {
+            if (f[k] == a && f[(k+1)%3] == b) {
+               fi1 = fi; c = f[(k+2)%3];
+            }
+            else if (f[k] == b && f[(k+1)%3] == a) {
+               fi2 = fi; d = f[(k+2)%3];
+            }
+         }
+      }
+      double s = pick (0.5, 0.3);
+      Point3d pm = new Point3d();
+      pm.combine (1-s, pnts.get(a), s, pnts.get(b));
+      int P = pnts.size();
+      pnts.add (new Point3d (pm));
+      int Q = pnts.size();
+      pnts.add (new Point3d (pm));
+      faces.set (fi1, new int[] { a, P, c });
+      faces.set (fi2, new int[] { b, Q, d });
+      faces.add (new int[] { P, b, c });
+      faces.add (new int[] { Q, a, d });
+      faces.add (new int[] { P, a, b });
+      faces.add (new int[] { Q, b, a });
+      PolygonalMesh mesh0 = new PolygonalMesh();
+      mesh0.set (pnts.toArray (new Point3d[0]), faces.toArray (new int[0][]));
+
+      Point3d lo = new Point3d (pick (-0.5, -0.2), -0.5-pick (0, 0.2), 0.3);
+      Point3d hi = new Point3d (pick (0.5, 0.2), pick (-0.3, 0.0), 0.5+pick (0, 0.2));
+      PolygonalMesh mesh1 = createBox (lo, hi, 1, 1, 1);
+      double del = perturbMesh (mesh1, 1.0);
+      RigidTransform3d T = randomPose();
+      mesh0.transform (T);
+      mesh1.transform (T);
+      String label = "tJunctionCube pose "+poseNum+" lo="+lo.toString("%g")+
+         " hi="+hi.toString("%g")+" del="+del+" recon="+reconTol;
+      if (myDegenDumpDir != null) {
+         degenDumpPair (label, mesh0, mesh1, 1e-10, true);
+      }
+      checkDegenCSG (label, mesh0, mesh1, reconTol, 1e-10, true);
+   }
+
+   /**
+    * Runs the randomized degenerate CSG tests, and throws a TestException
+    * if any of them fail.
+    */
+   public void degenerateCSGTests() {
+      myDegenNumFailures = 0;
+      myDegenNumChecks = 0;
+      myDegenFirstFailure = null;
+      for (int i=0; i<myDegenNumPoses; i++) {
+         double[] reconTols = reconTolerance.value < 0 ?
+            new double[] { 0 } : new double[] { reconTolerance.value };
+         for (double reconTol : reconTols) {
+            flushBoxTest (i, reconTol);
+            tJunctionCubeTest (i, reconTol);
+            sectorCascadeTest (i, reconTol);
+         }
+      }
+      if (!mySilentP || myDegenNumFailures > 0) {
+         System.out.println (
+            "degenerate CSG tests: " + myDegenNumFailures + " failures in " +
+            myDegenNumChecks + " operations, op time " +
+            String.format ("%.2f", myDegenOpTime) + " s");
+      }
+      if (myDegenNumFailures > 0) {
+         throw new TestException (
+            "degenerate CSG tests: " + myDegenNumFailures +
+            " failures, first: " + myDegenFirstFailure);
+      }
+   }
+
    public void test() {
+      if (degenOnly.value) {
+         degenerateCSGTests();
+         return;
+      }
       if (true) {
          specialTests();
          simpleBoxTests();
@@ -3459,6 +4153,9 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
          openContourTests();
          singleFaceTests();
          crownCylinderTests();
+         // degenerateCSGTests() is not yet run by default, since
+         // coplanar overlaps in general poses still produce failures; run
+         // it with -degenOnly
       }
       else {
          crownCylinderTests();
@@ -3507,6 +4204,12 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
    static StringHolder testFile = new StringHolder();
    static IntHolder randomSeed = new IntHolder(0x1234);
    static BooleanHolder verbose = new BooleanHolder (false);
+   static BooleanHolder degenOnly = new BooleanHolder (false);
+   static IntHolder degenPoses = new IntHolder (3);
+   static BooleanHolder degenSave = new BooleanHolder (false);
+   static argparser.DoubleHolder reconTolerance = new argparser.DoubleHolder (-1);
+   static final String csgZeroCounts =
+      new SurfaceMeshIntersector().csgCountsString();
 
    public static void main (String[] args) {
 
@@ -3523,13 +4226,37 @@ public class SurfaceMeshIntersectorTest extends UnitTest {
       parser.addOption (
          "-verbose %v #print information about tests", verbose);
 
-      parser.matchAllArgs (args, 0, 0);
+      parser.addOption (
+         "-degenOnly %v #run only the randomized degenerate CSG tests",
+         degenOnly);
+      parser.addOption (
+         "-degenPoses %d #number of random poses for degenerate CSG tests",
+         degenPoses);
+      parser.addOption (
+         "-degenSave %v #save meshes for the first degenerate CSG failure",
+         degenSave);
+      parser.addOption (
+         "-reconTol %f #relative reconditioning tolerance (default: none)",
+         reconTolerance);
+
+      String[] unmatched = parser.matchAllArgs (args, 0, 0);
+
+      if (unmatched != null) {
+         System.out.println (
+            "Warning: the following arguments were unmatched. " +
+            "Run with -help to see options");
+         for (String arg : unmatched) {
+            System.out.println ("  "+arg);
+         }
+      }
 
       //System.out.println ("randomSeed=" + randomSeed.value);
 
       SurfaceMeshIntersectorTest tester =
          new SurfaceMeshIntersectorTest (randomSeed.value);
       tester.setSilent (!verbose.value);
+      tester.setDegenNumPoses (degenPoses.value);
+      tester.setDegenSaveFailures (degenSave.value);
 
       if (testFile.value != null) {
          try {

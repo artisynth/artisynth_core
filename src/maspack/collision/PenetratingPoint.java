@@ -74,21 +74,6 @@ public class PenetratingPoint implements Comparable<PenetratingPoint> {
       position.scaledAdd (distToSurface, normal, vpos);
    }
    
-   /**
-    * Returns the average area associated with this contact, or -1
-    * if this information is not available.
-    * 
-    * @return average contact area, or -1
-    */
-   public double getContactArea() {
-      if (region != null) {
-         return region.getArea()/region.numVertices();
-      }
-      else {
-         return -1;
-      }
-   }
-   
    @Override
    public int compareTo(PenetratingPoint o) {
       if (this.distance < o.distance) {

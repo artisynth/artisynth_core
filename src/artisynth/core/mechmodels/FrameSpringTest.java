@@ -497,6 +497,19 @@ public class FrameSpringTest extends UnitTest {
          powMat.setLowerRotaryDeadband (-0.3, 0, -0.2);
          test (powMat, velA, velB, false, 1e-6);
 
+         powMat = new PowerFrameMaterial (10.0, /*n*/2, 0.5, /*rn*/2, 2.0, 0.2);
+         powMat.setStiffness (10, 20, 30);
+         powMat.setDeadbandBoundary (
+            PowerFrameMaterial.DeadbandBoundary.CYLINDRICAL);
+         powMat.setUpperDeadband (0.3, 1.0, 0.2);
+         powMat.setLowerDeadband (0.1, -0.5, -0.1);
+         test (powMat, velA, velB, false, 1e-6);
+         powMat.setDeadbandBoundary (
+            PowerFrameMaterial.DeadbandBoundary.SPHERICAL);
+         powMat.setUpperDeadband (0.3, 1.0, 2.0);
+         powMat.setLowerDeadband (0.1, -0.5, 0.5);
+         test (powMat, velA, velB, false, 1e-6);
+
          CubicFunction1x1 transFxn = new CubicFunction1x1 (0, 5, 1, 0);
          CubicFunction1x1 rotFxn = new CubicFunction1x1 (0, 10, -1, 0);
          FunctionFrameMaterial fxnMat =

@@ -54,6 +54,9 @@ public abstract class ElasticContactBase extends ContactForceBehavior {
    protected static DampingMethod DEFAULT_DAMPING_METHOD = DampingMethod.DIRECT;
    DampingMethod myDampingMethod = DEFAULT_DAMPING_METHOD;
 
+   protected static double DEFAULT_STEP_DAMPING = 0;
+   double myStepDamping = DEFAULT_STEP_DAMPING;
+
    protected static boolean DEFAULT_USE_LOG_DISTANCE = true;
    boolean myUseLogDistance = DEFAULT_USE_LOG_DISTANCE;
 
@@ -78,6 +81,10 @@ public abstract class ElasticContactBase extends ContactForceBehavior {
          "dampingMethod", 
          "describes how damping is computed from the damping factor",
          DEFAULT_DAMPING_METHOD);
+      myProps.add (
+         "stepDamping",
+         "minimum damping time constant as a multiple of the step size",
+         DEFAULT_STEP_DAMPING, "[0,inf)");
       myProps.add (
          "useLogDistance", "generate force using log(1-d/thickness)",
          DEFAULT_USE_LOG_DISTANCE);
@@ -207,6 +214,34 @@ public abstract class ElasticContactBase extends ContactForceBehavior {
     */
    public void setDampingMethod (DampingMethod method) {
       this.myDampingMethod = method;
+   }
+
+   /**
+    * Queries the step damping factor. See {@link #setStepDamping}.
+    *
+    * @return step damping factor
+    */
+   public double getStepDamping() {
+      return myStepDamping;
+   }
+
+   /**
+    * Sets the step damping factor. If non-zero, the damping coefficient of
+    * each contact is at least {@code stepDamping*h*K}, where {@code h} is
+    * the current step size and {@code K} is the contact's current stiffness
+    * (the inverse of its compliance). This is applied in addition to the
+    * damping specified by the damping method and factor, with the solver
+    * using the larger of the two. Since compliant contact forces are
+    * integrated using the penetration estimated at the middle of the time
+    * step, a damping time constant of at least {@code h/2} is needed to
+    * prevent stiff contacts from oscillating from one step to the next. A
+    * value of 1 provides this robustly, independently of units, masses, mesh
+    * resolution and step size.
+    *
+    * @param damping step damping factor
+    */
+   public void setStepDamping (double damping) {
+      myStepDamping = damping;
    }
 
    /**

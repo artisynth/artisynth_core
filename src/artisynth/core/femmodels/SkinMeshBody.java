@@ -701,6 +701,7 @@ public class SkinMeshBody extends SkinMeshBase
       MeshBase mesh = getMesh();
       if (mesh != null) {
          mesh.setFixed (false);
+         mesh.setNormalRenderLen (getNormalRenderLen());
       }
    }
 

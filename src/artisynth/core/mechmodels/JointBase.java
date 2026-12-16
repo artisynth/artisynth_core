@@ -1144,10 +1144,11 @@ public abstract class JointBase extends BodyConnector  {
             myCoupling.projectAndUpdateCoordinates (TGD, /*TCD=*/TGD);
          }        
          myCoupling.setCoordinateLocked (idx, locked);
-         // Lloyd, Oct 2025. Don;t change state version since we still want
+         // Lloyd, Oct 2025. Don't change state version since we still want
          // original coordinates values, etc. restored when reseting.
          // WayPoints will still be invalidated.
-         // myStateVersion++;
+         // Lloyd, Nov 2026. Changing back to avoid reset crashes
+         myStateVersion++;
          notifyParentOfChange (new DynamicActivityChangeEvent(this));
       }
    }

@@ -13,6 +13,7 @@ JAVA_TEST_PROGRAMS = \
 	CubicSolverTest \
 	DynamicArrayTest \
 	ListRemoveTest \
+	LongHashMapTest \
 	NumberFormatTest \
 	NumericIntervalTest \
 	ReaderTokenizerTest \

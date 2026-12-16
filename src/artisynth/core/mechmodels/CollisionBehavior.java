@@ -11,6 +11,7 @@ import java.util.Deque;
 import java.util.LinkedList;
 
 import maspack.util.*;
+import maspack.collision.VertexContactType;
 import maspack.matrix.*;
 import maspack.render.*;
 import maspack.render.Renderer.ColorInterpolation;
@@ -223,6 +224,11 @@ public class CollisionBehavior extends CollisionComponent
    VertexPenetrations myVertexPenetrations = defaultVertexPenetrations;
    PropertyMode myVertexPenetrationsMode = PropertyMode.Inherited;
 
+   static VertexContactType DEFAULT_VERTEX_CONTACT_TYPE =
+      VertexContactType.NEAREST_FACE;
+   VertexContactType myVertexContactType = DEFAULT_VERTEX_CONTACT_TYPE;
+   PropertyMode myVertexContactTypeMode = PropertyMode.Inherited;
+
    static boolean DEFAULT_SMOOTH_VERTEX_CONTACTS = false;
    boolean mySmoothVertexContacts = DEFAULT_SMOOTH_VERTEX_CONTACTS;
    PropertyMode mySmoothVertexContactsMode = PropertyMode.Inherited;
@@ -308,6 +314,8 @@ public class CollisionBehavior extends CollisionComponent
       myReduceConstraintsMode = PropertyMode.Inherited;
       myVertexPenetrations = defaultVertexPenetrations;
       myVertexPenetrationsMode = PropertyMode.Inherited;
+      myVertexContactType = DEFAULT_VERTEX_CONTACT_TYPE;
+      myVertexContactTypeMode = PropertyMode.Inherited;
       mySmoothVertexContacts = DEFAULT_SMOOTH_VERTEX_CONTACTS;
       mySmoothVertexContactsMode = PropertyMode.Inherited;
       myDrawIntersectionContours = defaultDrawIntersectionContours;
@@ -350,6 +358,10 @@ public class CollisionBehavior extends CollisionComponent
          "whether vertex penetrations are calculated for the first, second" +
          " or both collidables",
          defaultVertexPenetrations);
+      myProps.addInheritable (
+         "vertexContactType:Inherited",
+         "how the opposing face is found for vertex-based contacts",
+         DEFAULT_VERTEX_CONTACT_TYPE);
       myProps.addInheritable (
          "smoothVertexContacts:Inherited",
          "if possible, apply smoothing to vertex-based contacts",
@@ -1050,6 +1062,46 @@ public class CollisionBehavior extends CollisionComponent
    }
 
    /** 
+    * Queries how the opposing face is found for vertex-based contacts. See
+    * {@link #setVertexContactType} for details.
+    * 
+    * @return vertex contact type
+    */
+   public VertexContactType getVertexContactType() {
+      return myVertexContactType;
+   }
+
+   /** 
+    * Sets how the opposing face is found for vertex-based contacts.  {@link
+    * VertexContactType#NEAREST_FACE} (the default) uses the nearest face to
+    * each penetrating vertex, while {@link
+    * VertexContactType#VERTEX_NORMAL_RAY} uses the face hit by a ray cast
+    * from the vertex along its negative vertex normal, with the contact
+    * normal given by the negative vertex normal. When using {@code
+    * VERTEX_NORMAL_RAY}, vertex contact smoothing (see {@link
+    * #setSmoothVertexContacts}) is not applied.
+    * 
+    * @param type vertex contact type
+    */
+   public void setVertexContactType (VertexContactType type) {
+      myVertexContactType = type;
+      myVertexContactTypeMode =
+         PropertyUtils.propagateValue (
+            this, "vertexContactType",
+            myVertexContactType, myVertexContactTypeMode);
+   }
+
+   public void setVertexContactTypeMode (PropertyMode mode) {
+      myVertexContactTypeMode =
+         PropertyUtils.setModeAndUpdate (
+            this, "vertexContactType", myVertexContactTypeMode, mode);
+   }
+
+   public PropertyMode getVertexContactTypeMode() {
+      return myVertexContactTypeMode;
+   }
+
+   /** 
     * Queries if smoothing is enabled for vertex penetration contact. See
     * {@link #setSmoothVertexContacts} for details.
     * 
@@ -1446,6 +1498,8 @@ public class CollisionBehavior extends CollisionComponent
       myReduceConstraintsMode = behav.myReduceConstraintsMode;
       myVertexPenetrations = behav.myVertexPenetrations;
       myVertexPenetrationsMode = behav.myVertexPenetrationsMode;
+      myVertexContactType = behav.myVertexContactType;
+      myVertexContactTypeMode = behav.myVertexContactTypeMode;
       mySmoothVertexContacts = behav.mySmoothVertexContacts;
       mySmoothVertexContactsMode = behav.mySmoothVertexContactsMode;
       myForceBehavior = behav.myForceBehavior; // XXX should we copy?

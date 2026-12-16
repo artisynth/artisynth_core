@@ -277,6 +277,18 @@ class SVDecomposition3dTest {
                -0.0126665, 0.10226, 0.07014,
                -0.07014, 0.07014, -0.20556 }), null);
 
+      // nearly rank 1, with two tiny (but nonzero) singular values; used to
+      // fail to converge
+      testDecomposition (new Matrix3d (new double[] {
+               2.6445941676062614, -0.9259762924876498, -0.28717919473470477,
+               -0.9259762924876498, 0.3242207082580132, 0.10055270352386994,
+               -0.28717919473470477, 0.10055270352386994, 0.03118512413572528
+            }), null);
+      for (int i=0; i<1000; i++) {
+         testDecomposition (new double[] { 3, 5e-8, 2.4e-8 });
+         testDecomposition (new double[] { 1, 1e-10, 1e-12 });
+      }
+
 //       for (int i = 0; i < 1000; i++) {
 //          testDecomposition (new double[] { 1, 0.0001, 0 });
 //          testDecomposition (new double[] { 1.243, 0, 0 });

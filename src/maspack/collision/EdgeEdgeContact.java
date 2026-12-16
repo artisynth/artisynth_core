@@ -71,20 +71,6 @@ public class EdgeEdgeContact {
       return pos;
    }
    
-   /**
-    * Returns the average area associated with this contact, or -1
-    * if this information is not available.
-    * 
-    * @return average contact area, or -1
-    */
-   public double getContactArea() {
-      if (region != null) {
-         return region.getArea()/region.numVertices();
-      }
-      else {
-         return -1;
-      }
-   }
    /*
     * return true if the specified point is "opposite" and inside the face,
     * which means close to being inside a volume swept by translating the face

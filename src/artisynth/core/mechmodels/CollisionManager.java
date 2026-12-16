@@ -19,6 +19,7 @@ import maspack.collision.MeshCollider;
 import maspack.collision.SurfaceMeshIntersector;
 import maspack.collision.SurfaceMeshIntersector.RegionType;
 import maspack.collision.SignedDistanceCollider;
+import maspack.collision.VertexContactType;
 import maspack.geometry.PolygonalMesh;
 import maspack.geometry.DistanceGrid;
 import maspack.matrix.SparseBlockMatrix;
@@ -295,6 +296,11 @@ public class CollisionManager extends RenderableCompositeBase
    static VertexPenetrations defaultVertexPenetrations = VertexPenetrations.AUTO;
    VertexPenetrations myVertexPenetrations = defaultVertexPenetrations;
    PropertyMode myVertexPenetrationsMode = PropertyMode.Inherited;
+
+   static VertexContactType DEFAULT_VERTEX_CONTACT_TYPE =
+      VertexContactType.NEAREST_FACE;
+   VertexContactType myVertexContactType = DEFAULT_VERTEX_CONTACT_TYPE;
+   PropertyMode myVertexContactTypeMode = PropertyMode.Inherited;
    
    static boolean DEFAULT_SMOOTH_VERTEX_CONTACTS = false;
    boolean mySmoothVertexContacts = DEFAULT_SMOOTH_VERTEX_CONTACTS;
@@ -416,6 +422,10 @@ public class CollisionManager extends RenderableCompositeBase
          "whether vertex penetrations are calculated for the first, second" +
          " or both collidables",
          defaultVertexPenetrations);
+      myProps.addInheritable (
+         "vertexContactType:Inherited",
+         "how the opposing face is found for vertex-based contacts",
+         DEFAULT_VERTEX_CONTACT_TYPE);
       myProps.addInheritable (
          "smoothVertexContacts:Inherited",
          "if possible, apply smoothing to vertex-based contacts",
@@ -610,6 +620,8 @@ public class CollisionManager extends RenderableCompositeBase
       myReduceConstraintsMode = PropertyMode.Inherited;
       myVertexPenetrations = defaultVertexPenetrations;
       myVertexPenetrationsMode = PropertyMode.Inherited;
+      myVertexContactType = DEFAULT_VERTEX_CONTACT_TYPE;
+      myVertexContactTypeMode = PropertyMode.Inherited;
       mySmoothVertexContacts = DEFAULT_SMOOTH_VERTEX_CONTACTS;
       mySmoothVertexContactsMode = PropertyMode.Inherited;
       myDrawIntersectionContours = defaultDrawIntersectionContours;
@@ -958,6 +970,46 @@ public class CollisionManager extends RenderableCompositeBase
 
    public PropertyMode getVertexPenetrationsMode() {
       return myVertexPenetrationsMode;
+   }
+
+   /** 
+    * Queries how the opposing face is found for vertex-based contacts. See
+    * {@link #setVertexContactType} for details.
+    * 
+    * @return vertex contact type
+    */
+   public VertexContactType getVertexContactType() {
+      return myVertexContactType;
+   }
+
+   /** 
+    * Sets how the opposing face is found for vertex-based contacts.  {@link
+    * VertexContactType#NEAREST_FACE} (the default) uses the nearest face to
+    * each penetrating vertex, while {@link
+    * VertexContactType#VERTEX_NORMAL_RAY} uses the face hit by a ray cast
+    * from the vertex along its negative vertex normal, with the contact
+    * normal given by the negative vertex normal. When using {@code
+    * VERTEX_NORMAL_RAY}, vertex contact smoothing (see {@link
+    * #setSmoothVertexContacts}) is not applied.
+    * 
+    * @param type vertex contact type
+    */
+   public void setVertexContactType (VertexContactType type) {
+      myVertexContactType = type;
+      myVertexContactTypeMode =
+         PropertyUtils.propagateValue (
+            this, "vertexContactType",
+            myVertexContactType, myVertexContactTypeMode);
+   }
+
+   public void setVertexContactTypeMode (PropertyMode mode) {
+      myVertexContactTypeMode =
+         PropertyUtils.setModeAndUpdate (
+            this, "vertexContactType", myVertexContactTypeMode, mode);
+   }
+
+   public PropertyMode getVertexContactTypeMode() {
+      return myVertexContactTypeMode;
    }
 
    /** 
@@ -2644,14 +2696,16 @@ public class CollisionManager extends RenderableCompositeBase
                }
             }
             cinfo = myAjlIntersector.findContoursAndRegions (
-               mesh0, regions0, mesh1, regions1);
+               mesh0, regions0, mesh1, regions1,
+               behav.getVertexContactType());
             break;
          }
          case TRI_INTERSECTION: {
             if (myTriTriCollider == null) {
                myTriTriCollider = new MeshCollider();
             }
-            cinfo = myTriTriCollider.getContacts (mesh0, mesh1);
+            cinfo = myTriTriCollider.getContacts (
+               mesh0, mesh1, behav.getVertexContactType());
             break;
          }
          case SIGNED_DISTANCE: {
@@ -2892,7 +2946,9 @@ public class CollisionManager extends RenderableCompositeBase
     * {@inheritDoc}
     */
    public void scan (ReaderTokenizer rtok, Object ref) throws IOException {
+      System.out.println ("scanning collision manager");
       super.scan (rtok, ref);
+      System.out.println ("done super");
       setDefaultBehaviorVariables();
       myBehaviorStructuresValid = false;
       myBehaviorStructuresValid = false;

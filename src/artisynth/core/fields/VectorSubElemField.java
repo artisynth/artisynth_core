@@ -605,7 +605,7 @@ public class VectorSubElemField<T extends VectorObject<T>>
                FemElement3d e = myFem.getElements().getByNumber(num);
                IntegrationPoint3d[] ipnts = e.getAllIntegrationPoints();
                for (int k=0; k<vecs.length; k++) {
-                  if (vecs[k].getThreeVectorValue (vec)) {
+                  if (vecs[k] != null && vecs[k].getThreeVectorValue (vec)) {
                      ipnts[k].computePosition (pos, e.getNodes());
                      addLineSegment (robj, pos, vec);
                   }
@@ -618,7 +618,7 @@ public class VectorSubElemField<T extends VectorObject<T>>
                ShellElement3d e = myFem.getShellElements().getByNumber(num);
                IntegrationPoint3d[] ipnts = e.getAllIntegrationPoints();
                for (int k=0; k<vecs.length; k++) {
-                  if (vecs[k].getThreeVectorValue (vec)) {
+                  if (vecs[k] != null && vecs[k].getThreeVectorValue (vec)) {
                      ipnts[k].computePosition (pos, e.getNodes());
                      addLineSegment (robj, pos, vec);
                   }

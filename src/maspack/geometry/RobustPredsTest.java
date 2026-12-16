@@ -1,5 +1,9 @@
 package maspack.geometry;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.util.Random;
+
 import maspack.util.*;
 import maspack.matrix.*;
 
@@ -576,6 +580,375 @@ public class RobustPredsTest extends UnitTest {
       }
    }
 
+
+   // ---------------- 2D predicate tests ----------------
+
+   private Random myRand = new Random (0x5eed);
+
+   private static int bigOrient (Vector2d a, Vector2d b, Vector2d c) {
+      return RobustPreds.orient2dBig (a, b, c).signum();
+   }
+
+   /**
+    * Returns a point near p, offset by k units in the last place in x and
+    * y, with k random in [-nulp,nulp]. Zero coordinates are not changed.
+    */
+   private Point2d ulpPerturb (Vector2d p, int nulp) {
+      double x = p.x;
+      double y = p.y;
+      int kx = myRand.nextInt (2*nulp+1) - nulp;
+      int ky = myRand.nextInt (2*nulp+1) - nulp;
+      // don't perturb zeros, which would create denormalized values that
+      // violate the no-underflow assumption
+      if (x == 0) {
+         kx = 0;
+      }
+      if (y == 0) {
+         ky = 0;
+      }
+      for (int i=0; i<Math.abs(kx); i++) {
+         x = kx > 0 ? Math.nextUp(x) : Math.nextDown(x);
+      }
+      for (int i=0; i<Math.abs(ky); i++) {
+         y = ky > 0 ? Math.nextUp(y) : Math.nextDown(y);
+      }
+      return new Point2d (x, y);
+   }
+
+   private Point2d randomPoint (double scale) {
+      return new Point2d (
+         scale*(2*myRand.nextDouble()-1), scale*(2*myRand.nextDouble()-1));
+   }
+
+   /**
+    * Returns a point near the line (a,b), at parameter t, rounded to double
+    * precision and optionally perturbed by a few ulps.
+    */
+   private Point2d nearLinePoint (Vector2d a, Vector2d b, double t, int nulp) {
+      Point2d p = new Point2d (a.x + t*(b.x-a.x), a.y + t*(b.y-a.y));
+      return nulp > 0 ? ulpPerturb (p, nulp) : p;
+   }
+
+   private void checkOrient (Vector2d a, Vector2d b, Vector2d c) {
+      int chk = bigOrient (a, b, c);
+      int res = RobustPreds.orient2d (a, b, c);
+      if (res != chk) {
+         throw new TestException (
+            "orient2d("+a+", "+b+", "+c+")="+res+", expected "+chk);
+      }
+      res = RobustPreds.orient2dExact (a.x, a.y, b.x, b.y, c.x, c.y);
+      if (res != chk) {
+         throw new TestException (
+            "orient2dExact("+a+", "+b+", "+c+")="+res+", expected "+chk);
+      }
+      // orientation is invariant under cyclic permutation and reverses
+      // under swaps
+      if (RobustPreds.orient2d (b, c, a) != chk ||
+          RobustPreds.orient2d (c, a, b) != chk ||
+          RobustPreds.orient2d (b, a, c) != -chk) {
+         throw new TestException (
+            "orient2d("+a+", "+b+", "+c+") inconsistent under permutation");
+      }
+   }
+
+   void orient2dTest() {
+      int ntests = 20000;
+      int nzero = 0;
+      for (int i=0; i<ntests; i++) {
+         double scale = Math.pow (10, myRand.nextInt(7)-3);
+         Point2d a = randomPoint (scale);
+         Point2d b = randomPoint (scale);
+         // random, near-collinear, and exactly-on-the-rounded-line points
+         checkOrient (a, b, randomPoint (scale));
+         double t = 3*myRand.nextDouble()-1;
+         checkOrient (a, b, nearLinePoint (a, b, t, 0));
+         checkOrient (a, b, nearLinePoint (a, b, t, 1));
+         checkOrient (a, b, nearLinePoint (a, b, t, 4));
+         if (bigOrient (a, b, nearLinePoint (a, b, t, 0)) == 0) {
+            nzero++;
+         }
+      }
+      // exactly collinear points: small integers and dyadic fractions, as
+      // well as axis-aligned and repeated points
+      for (int i=0; i<ntests; i++) {
+         double s = Math.pow (2, myRand.nextInt(20)-10);
+         int ax = myRand.nextInt(21)-10, ay = myRand.nextInt(21)-10;
+         int dx = myRand.nextInt(7)-3, dy = myRand.nextInt(7)-3;
+         int k1 = myRand.nextInt(9)-4, k2 = myRand.nextInt(9)-4;
+         Point2d a = new Point2d (s*ax, s*ay);
+         Point2d b = new Point2d (s*(ax+k1*dx), s*(ay+k1*dy));
+         Point2d c = new Point2d (s*(ax+k2*dx), s*(ay+k2*dy));
+         checkOrient (a, b, c);
+         checkEquals ("orient2d of collinear points",
+                      RobustPreds.orient2d (a, b, c), 0);
+         checkOrient (a, b, ulpPerturb (c, 1));
+      }
+      // Shewchuk's classic example: a grid of points near (0.5,0.5),
+      // tested against the line through (12,12) and (24,24)
+      Point2d q = new Point2d (12, 12);
+      Point2d r = new Point2d (24, 24);
+      for (int i=0; i<64; i++) {
+         for (int j=0; j<64; j++) {
+            Point2d p = new Point2d (0.5 + i*0x1p-53, 0.5 + j*0x1p-53);
+            checkOrient (p, q, r);
+         }
+      }
+      if (verbose) {
+         System.out.println (
+            "orient2dTest: " + nzero + " rounded line points were exact");
+      }
+   }
+
+   void intersectSegments2dTest() {
+      Point2d p00 = new Point2d (0, 0);
+      Point2d p20 = new Point2d (2, 0);
+      Point2d p40 = new Point2d (4, 0);
+      Point2d p60 = new Point2d (6, 0);
+      Point2d p22 = new Point2d (2, 2);
+      Point2d p2m = new Point2d (2, -2);
+      Point2d p11 = new Point2d (1, 1);
+      Point2d p33 = new Point2d (3, 3);
+      Point2d p02 = new Point2d (0, 2);
+      Point2d p42 = new Point2d (4, 2);
+
+      int DISJ = RobustPreds.SEG_DISJOINT;
+      int CROSS = RobustPreds.SEG_CROSSING;
+      int TOUCH = RobustPreds.SEG_TOUCHING;
+      int COLL = RobustPreds.SEG_COLLINEAR;
+
+      Point2d[][] segs = new Point2d[][] {
+         // a, b, c, d
+         { p00, p40, p22, p2m },  // proper crossing
+         { p00, p40, p20, p22 },  // T-junction: c on ab
+         { p00, p40, p40, p42 },  // shared endpoint
+         { p00, p40, p22, p42 },  // disjoint (parallel)
+         { p00, p40, p11, p33 },  // disjoint (diverging)
+         { p00, p40, p20, p60 },  // collinear overlap
+         { p00, p20, p20, p40 },  // collinear, touching at endpoint
+         { p00, p20, p40, p60 },  // collinear, disjoint
+         { p00, p40, p40, p00 },  // identical, reversed
+         { p00, p22, p02, p20 },  // diagonals crossing at (1,1)
+         { p00, p22, p11, p20 },  // c at the midpoint of ab
+         { p00, p22, p33, p42 },  // c on the line beyond b
+      };
+      int[] expected = new int[] {
+         CROSS, TOUCH, TOUCH, DISJ, DISJ, COLL, COLL, DISJ, COLL, CROSS,
+         TOUCH, DISJ
+      };
+      for (int i=0; i<segs.length; i++) {
+         Point2d[] s = segs[i];
+         // the relation is symmetric in the segments and their directions
+         int[] res = new int[] {
+            RobustPreds.intersectSegments2d (s[0], s[1], s[2], s[3]),
+            RobustPreds.intersectSegments2d (s[1], s[0], s[2], s[3]),
+            RobustPreds.intersectSegments2d (s[2], s[3], s[0], s[1]),
+            RobustPreds.intersectSegments2d (s[3], s[2], s[1], s[0]),
+         };
+         for (int k=0; k<res.length; k++) {
+            checkEquals ("intersectSegments2d case "+i+" variant "+k,
+                         res[k], expected[i]);
+         }
+      }
+      // random segments, checked against a BigDecimal evaluation
+      for (int i=0; i<20000; i++) {
+         Point2d a = randomPoint (1);
+         Point2d b = randomPoint (1);
+         Point2d c, d;
+         if (myRand.nextBoolean()) {
+            c = randomPoint (1);
+            d = randomPoint (1);
+         }
+         else {
+            // nearly through a point of ab
+            c = nearLinePoint (a, b, myRand.nextDouble(), myRand.nextInt(3));
+            d = randomPoint (1);
+         }
+         int o1 = bigOrient (a, b, c), o2 = bigOrient (a, b, d);
+         int o3 = bigOrient (c, d, a), o4 = bigOrient (c, d, b);
+         int chk;
+         if (o1 == 0 && o2 == 0) {
+            chk = -1; // collinear random segments are not expected
+         }
+         else if (o1*o2 > 0 || o3*o4 > 0) {
+            chk = DISJ;
+         }
+         else if (o1*o2*o3*o4 != 0) {
+            chk = CROSS;
+         }
+         else {
+            chk = TOUCH;
+         }
+         checkEquals ("intersectSegments2d random",
+                      RobustPreds.intersectSegments2d (a, b, c, d), chk);
+      }
+      checkEquals ("onSegment2d", RobustPreds.onSegment2d (p11,p00,p22), true);
+      checkEquals ("onSegment2d", RobustPreds.onSegment2d (p22,p00,p22), true);
+      checkEquals ("onSegment2d", RobustPreds.onSegment2d (p33,p00,p22), false);
+      checkEquals ("onSegment2d", RobustPreds.onSegment2d (p20,p00,p22), false);
+   }
+
+   /**
+    * Reference for compareCrossingsAlong2d: computes both crossing
+    * parameters to 200 digits and compares them.
+    */
+   private int compareCrossingsRef (
+      Vector2d a, Vector2d b,
+      Vector2d c0, Vector2d c1, Vector2d d0, Vector2d d1) {
+      MathContext mc = new MathContext (200);
+      BigDecimal ac = RobustPreds.orient2dBig (c0, c1, a);
+      BigDecimal bc = RobustPreds.orient2dBig (c0, c1, b);
+      BigDecimal ad = RobustPreds.orient2dBig (d0, d1, a);
+      BigDecimal bd = RobustPreds.orient2dBig (d0, d1, b);
+      BigDecimal tc = ac.divide (ac.subtract(bc), mc);
+      BigDecimal td = ad.divide (ad.subtract(bd), mc);
+      return tc.compareTo (td);
+   }
+
+   void compareCrossingsTest() {
+      // exact tie: two lines through (2,2) on the segment (0,0)-(4,4)
+      Point2d a = new Point2d (0, 0);
+      Point2d b = new Point2d (4, 4);
+      Point2d c0 = new Point2d (2, 0);
+      Point2d c1 = new Point2d (2, 4);
+      Point2d d0 = new Point2d (0, 4);
+      Point2d d1 = new Point2d (4, 0);
+      checkEquals ("compareCrossingsAlong2d tie",
+                   RobustPreds.compareCrossingsAlong2d (a,b,c0,c1,d0,d1), 0);
+      checkEquals ("compareCrossingsAlong2d tie, reversed line",
+                   RobustPreds.compareCrossingsAlong2d (a,b,c1,c0,d0,d1), 0);
+      Point2d e0 = new Point2d (3, 0);
+      Point2d e1 = new Point2d (3, 4);
+      checkEquals ("compareCrossingsAlong2d before",
+                   RobustPreds.compareCrossingsAlong2d (a,b,c0,c1,e0,e1), -1);
+      checkEquals ("compareCrossingsAlong2d after",
+                   RobustPreds.compareCrossingsAlong2d (b,a,c0,c1,e1,e0), 1);
+      checkEquals ("compareCrossingToPoint2d",
+                   RobustPreds.compareCrossingToPoint2d (
+                      a, b, c0, c1, new Point2d(1,1)), 1);
+      checkEquals ("compareCrossingToPoint2d",
+                   RobustPreds.compareCrossingToPoint2d (
+                      a, b, c0, c1, new Point2d(3,3)), -1);
+      checkEquals ("compareCrossingToPoint2d",
+                   RobustPreds.compareCrossingToPoint2d (
+                      a, b, c0, c1, new Point2d(2,2)), 0);
+      checkEquals ("comparePointsAlong2d",
+                   RobustPreds.comparePointsAlong2d (
+                      a, b, new Point2d(1,1), new Point2d(3,3)), -1);
+      checkEquals ("comparePointsAlong2d",
+                   RobustPreds.comparePointsAlong2d (
+                      b, a, new Point2d(1,1), new Point2d(3,3)), 1);
+
+      int ntests = 20000;
+      int nties = 0;
+      int nsame = 0;
+      for (int i=0; i<ntests; i++) {
+         double scale = Math.pow (10, myRand.nextInt(5)-2);
+         a = randomPoint (scale);
+         b = randomPoint (scale);
+         // line c through a random point x of ab
+         Point2d x = nearLinePoint (a, b, myRand.nextDouble(), 0);
+         Point2d dir = randomPoint (scale);
+         c0 = new Point2d (x.x - dir.x, x.y - dir.y);
+         c1 = new Point2d (x.x + dir.x, x.y + dir.y);
+         // line d either random, or through (or very near) x as well
+         int mode = myRand.nextInt (3);
+         if (mode == 0) {
+            Point2d y = nearLinePoint (a, b, myRand.nextDouble(), 0);
+            dir = randomPoint (scale);
+            d0 = new Point2d (y.x - dir.x, y.y - dir.y);
+            d1 = new Point2d (y.x + dir.x, y.y + dir.y);
+         }
+         else {
+            dir = randomPoint (scale);
+            Point2d xp = mode == 1 ? x : ulpPerturb (x, 2);
+            d0 = new Point2d (xp.x - dir.x, xp.y - dir.y);
+            d1 = new Point2d (xp.x + dir.x, xp.y + dir.y);
+            if (myRand.nextBoolean()) {
+               // nearly the same line as c
+               d0 = ulpPerturb (c0, 2);
+               d1 = ulpPerturb (c1, 2);
+               nsame++;
+            }
+         }
+         if (bigOrient(c0,c1,a)*bigOrient(c0,c1,b) >= 0 ||
+             bigOrient(d0,d1,a)*bigOrient(d0,d1,b) >= 0) {
+            continue; // preconditions not met
+         }
+         int chk = compareCrossingsRef (a, b, c0, c1, d0, d1);
+         if (chk == 0) {
+            nties++;
+         }
+         int res = RobustPreds.compareCrossingsAlong2d (a, b, c0, c1, d0, d1);
+         if (res != chk) {
+            throw new TestException (
+               "compareCrossingsAlong2d("+a+", "+b+", "+c0+", "+c1+", "+
+               d0+", "+d1+")="+res+", expected "+chk);
+         }
+         // antisymmetry and reversal of the segment
+         checkEquals ("compareCrossingsAlong2d swapped",
+                      RobustPreds.compareCrossingsAlong2d (a,b,d0,d1,c0,c1),
+                      -chk);
+         checkEquals ("compareCrossingsAlong2d reversed",
+                      RobustPreds.compareCrossingsAlong2d (b,a,c0,c1,d0,d1),
+                      -chk);
+         // crossing point: should be within a few ulps of the true one,
+         // relative to the segment size
+         Point2d xc = new Point2d();
+         RobustPreds.crossingPoint2d (xc, a, b, c0, c1);
+         double tol = 1e-12*scale;
+         if (Math.abs (RobustPreds.orient2dFast (
+                          c0.x, c0.y, c1.x, c1.y, xc.x, xc.y)) >
+             tol*c0.distance(c1)) {
+            throw new TestException (
+               "crossingPoint2d: point "+xc+" not on line ("+c0+", "+c1+")");
+         }
+      }
+      // exact ties and near-ties on a dyadic grid: lines c and d both pass
+      // exactly through a point x of segment ab, and line g is d displaced
+      // by one grid unit
+      for (int i=0; i<ntests; i++) {
+         double h = Math.pow (2, myRand.nextInt(20)-10);
+         int m = 1 << myRand.nextInt (6);
+         int ax = myRand.nextInt(21)-10, ay = myRand.nextInt(21)-10;
+         int dx = myRand.nextInt(9)-4, dy = myRand.nextInt(9)-4;
+         if (dx == 0 && dy == 0) {
+            continue;
+         }
+         int k = 1 + myRand.nextInt (m*4-1); // x strictly inside ab
+         a = new Point2d (h*ax, h*ay);
+         b = new Point2d (h*(ax+4*dx), h*(ay+4*dy));
+         Point2d x = new Point2d (h*(ax+k*dx/(double)m), h*(ay+k*dy/(double)m));
+         int cx = myRand.nextInt(7)-3, cy = myRand.nextInt(7)-3;
+         int ex = myRand.nextInt(7)-3, ey = myRand.nextInt(7)-3;
+         c0 = new Point2d (x.x - h*cx, x.y - h*cy);
+         c1 = new Point2d (x.x + h*cx, x.y + h*cy);
+         d0 = new Point2d (x.x - h*ex, x.y - h*ey);
+         d1 = new Point2d (x.x + h*ex, x.y + h*ey);
+         Point2d g0 = new Point2d (d0.x + h/m, d0.y);
+         Point2d g1 = new Point2d (d1.x + h/m, d1.y);
+         if (bigOrient(c0,c1,a)*bigOrient(c0,c1,b) >= 0 ||
+             bigOrient(d0,d1,a)*bigOrient(d0,d1,b) >= 0) {
+            continue;
+         }
+         checkEquals ("compareCrossingsAlong2d exact tie",
+                      RobustPreds.compareCrossingsAlong2d (a,b,c0,c1,d0,d1), 0);
+         checkEquals ("compareCrossingToPoint2d exact tie",
+                      RobustPreds.compareCrossingToPoint2d (a,b,c0,c1,x), 0);
+         nties++;
+         if (bigOrient(g0,g1,a)*bigOrient(g0,g1,b) < 0) {
+            checkEquals ("compareCrossingsAlong2d near tie",
+                         RobustPreds.compareCrossingsAlong2d (
+                            a,b,c0,c1,g0,g1),
+                         compareCrossingsRef (a,b,c0,c1,g0,g1));
+         }
+      }
+      if (verbose) {
+         System.out.println (
+            "compareCrossingsTest: " + nties + " exact ties, " +
+            nsame + " near-identical lines");
+      }
+   }
+
    public void test() {
       // load in the native library
       RobustPreds.initialize();
@@ -584,6 +957,52 @@ public class RobustPredsTest extends UnitTest {
       directJniTests();
       segmentTriangleTest();
       nearDegenerateOrient3dTest();
+      orient2dTest();
+      intersectSegments2dTest();
+      compareCrossingsTest();
+      crossDirectionsTest();
+   }
+
+   void crossDirectionsTest() {
+      for (int i=0; i<20000; i++) {
+         double scale = Math.pow (10, myRand.nextInt(5)-2);
+         Point2d a1 = randomPoint (scale);
+         Point2d b1 = randomPoint (scale);
+         Point2d a2 = randomPoint (scale);
+         Point2d b2;
+         int mode = myRand.nextInt (3);
+         if (mode == 0) {
+            b2 = randomPoint (scale);
+         }
+         else {
+            // (nearly) parallel or antiparallel to (a1,b1)
+            double s = (myRand.nextBoolean() ? 1 : -1)*myRand.nextDouble();
+            b2 = new Point2d (a2.x + s*(b1.x-a1.x), a2.y + s*(b1.y-a1.y));
+            if (mode == 2) {
+               b2 = ulpPerturb (b2, 2);
+            }
+         }
+         BigDecimal dx1 = new BigDecimal(b1.x).subtract(new BigDecimal(a1.x));
+         BigDecimal dy1 = new BigDecimal(b1.y).subtract(new BigDecimal(a1.y));
+         BigDecimal dx2 = new BigDecimal(b2.x).subtract(new BigDecimal(a2.x));
+         BigDecimal dy2 = new BigDecimal(b2.y).subtract(new BigDecimal(a2.y));
+         int chk = dx1.multiply(dy2).subtract(dy1.multiply(dx2)).signum();
+         checkEquals ("crossDirections2d",
+                      RobustPreds.crossDirections2d (a1, b1, a2, b2), chk);
+         checkEquals ("crossDirections2d swapped",
+                      RobustPreds.crossDirections2d (a2, b2, a1, b1), -chk);
+      }
+      // exactly parallel, on a dyadic grid
+      for (int i=0; i<1000; i++) {
+         int dx = myRand.nextInt(9)-4, dy = myRand.nextInt(9)-4;
+         int k = myRand.nextInt(7)-3;
+         Point2d a1 = new Point2d (myRand.nextInt(9), myRand.nextInt(9));
+         Point2d b1 = new Point2d (a1.x+dx, a1.y+dy);
+         Point2d a2 = new Point2d (myRand.nextInt(9)*0.25, myRand.nextInt(9));
+         Point2d b2 = new Point2d (a2.x+k*dx, a2.y+k*dy);
+         checkEquals ("crossDirections2d parallel",
+                      RobustPreds.crossDirections2d (a1, b1, a2, b2), 0);
+      }
    }
 
    public static void main (String[] args) {

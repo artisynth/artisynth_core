@@ -9,7 +9,11 @@ JAVA_TEST_PROGRAMS = \
 	NearestPolygon3dFeatureTest \
 	RobustPredsTest \
 	SurfaceMeshIntersectorTest \
-	WindingCalculatorTest
+	CSGBuilderTest \
+	CSGPredicatesTest \
+	WindingCalculatorTest \
+	RecessBuilderTest \
+	EnvelopeSweepTest
 
 OTHER_CLASSES = 
 

@@ -28,7 +28,7 @@ import artisynth.core.mechmodels.MechSystem.ConstraintInfo;
 import artisynth.core.modelbase.ContactPoint;
 import artisynth.core.util.ScalarRange;
 import maspack.collision.ContactInfo;
-//import maspack.collision.VertexContactType;
+import maspack.collision.VertexContactType;
 import maspack.collision.ContactPlane;
 import maspack.collision.EdgeEdgeContact;
 import maspack.collision.IntersectionContour;
@@ -556,18 +556,18 @@ public class CollisionHandler extends RenderableConstrainerBase
       CollidableBody collidable0, CollidableBody collidable1) {
 
       PolygonalMesh mesh1 = collidable1.getCollisionMesh();
-      // if (myBehavior.getVertexContactType() == 
-      //     VertexContactType.VERTEX_NORMAL_RAY) {
-      //    // normal was computed by the ray cast and is already in world
-      //    // coordinates; no smoothing is applied
-      //    cons.myNormal.set (cpp.getNormal());
-      //    cons.myContactArea = cons.myCpnt0.computeContactArea (cons.myNormal);
-      //    cons.assignMasters (collidable0, collidable1);
+      if (myBehavior.getVertexContactType() == 
+          VertexContactType.VERTEX_NORMAL_RAY) {
+         // normal was computed by the ray cast and is already in world
+         // coordinates; no smoothing is applied
+         cons.myNormal.set (cpp.getNormal());
+         cons.myContactArea = cons.myCpnt0.computeContactArea (cons.myNormal);
+         cons.assignMasters (collidable0, collidable1);
 
-      //    Vector3d disp = new Vector3d();
-      //    disp.sub(cons.myCpnt0.getPosition(), cons.myCpnt1.getPosition());
-      //    return disp.dot(cons.myNormal);
-      // }
+         Vector3d disp = new Vector3d();
+         disp.sub(cons.myCpnt0.getPosition(), cons.myCpnt1.getPosition());
+         return disp.dot(cons.myNormal);
+      }
       if (myBehavior.getSmoothVertexContacts() &&
           mesh1.numNormals() == mesh1.numVertices()) {
          if (myNagata == null) {
@@ -583,20 +583,23 @@ public class CollisionHandler extends RenderableConstrainerBase
          double eta = zeta + cpp.coords.x;
 
          myNagata.interpolateNormal (cons.myNormal, eta, zeta);
-         Point3d npnt = new Point3d();
-         myNagata.interpolateVertex (npnt, eta, zeta);
 
          // convert to world coordinates if necessary
          if (!mesh1.meshToWorldIsIdentity()) {
             cons.myNormal.transform (mesh1.getMeshToWorld());
-            npnt.transform (mesh1.getMeshToWorld());
          }
 
          cons.myContactArea = cons.myCpnt0.computeContactArea (cons.myNormal);
          cons.assignMasters (collidable0, collidable1);
 
+         // The Nagata patch supplies only the normal. The gap is measured to
+         // the nearest point on the flat face, since that is the surface
+         // against which penetration is detected. Measuring it to the curved
+         // patch, which bulges outside the faces of a convex mesh, would
+         // push vertices out of the flat mesh, causing contact to be lost
+         // and regained on alternate steps.
          Vector3d disp = new Vector3d();
-         disp.sub(cons.myCpnt0.getPosition(), npnt);
+         disp.sub(cons.myCpnt0.getPosition(), cons.myCpnt1.getPosition());
          double dist = Math.min(disp.dot(cons.myNormal), 0);
          return dist;
       }

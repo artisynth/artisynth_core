@@ -478,7 +478,7 @@ public class OBB extends BVNode {
    /**
     * Sets the transform for this OBB from a covariance matrix and centroid.
     */
-   private void setTransform (Matrix3d C, Point3d cent) {
+   void setTransform (Matrix3d C, Point3d cent) {
 
       SymmetricMatrix3d Csym =
          new SymmetricMatrix3d (C.m00, C.m11, C.m22, C.m01, C.m02, C.m12);

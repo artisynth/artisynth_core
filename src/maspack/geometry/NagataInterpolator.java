@@ -105,18 +105,37 @@ public class NagataInterpolator {
       computeC (myC3, myD3, n0, n2);
    }
 
+   // regularization for the antisymmetric part of the edge curvature
+   // coefficient; see computeC()
+   private static final double C_REG_EPS = 0.125;
+
+   /**
+    * Computes the curvature coefficient c for an edge with direction d and
+    * end normals n0 and n1. Writing c = p*(n0+n1) + q*(n0-n1), Nagata's
+    * conditions n0.c = n0.d and n1.c = -n1.d give
+    * <pre>
+    *   p = (n0-n1).d / (2*(1+n0.n1))
+    *   q = (n0+n1).d / (2*(1-n0.n1))
+    * </pre>
+    * The symmetric part p describes a convex or concave arc. The
+    * antisymmetric part q is nonzero when the edge is not perpendicular to
+    * the average normal, and |q*(n0-n1)| grows as the inverse of the angle
+    * between the normals, so that nearly parallel normals on an edge that is
+    * slightly tilted relative to them (common in fine meshes) produce huge
+    * coefficients and wildly wrong interpolated normals. q is therefore
+    * regularized, by adding 2*C_REG_EPS to its denominator, which bounds
+    * |q*(n0-n1)| to about |(n0+n1).d| while leaving p exact.
+    */
    private void computeC (Vector3d c, Vector3d d, Vector3d n0, Vector3d n1) {
       double dot = n0.dot (n1);
-      if (Math.abs(Math.abs(dot)-1) < EPS) {
-         c.setZero();
+      double n0d = n0.dot(d);
+      double n1d = n1.dot(d);
+      double p = 0;
+      if (1+dot > EPS) {
+         p = (n0d-n1d)/(2*(1+dot));
       }
-      else {
-         double n0d = n0.dot(d);
-         double n1d = n1.dot(d);
-         c.combine (n0d+dot*n1d, n0, -dot*n0d-n1d, n1);
-         c.scale (1/(1-dot*dot));
-      }
-      //c.setZero();
+      double q = (n0d+n1d)/(2*(1-dot)+2*C_REG_EPS);
+      c.combine (p+q, n0, p-q, n1);
    }
 
    public void interpolateVertex (Point3d pnt, double eta, double zeta) {      

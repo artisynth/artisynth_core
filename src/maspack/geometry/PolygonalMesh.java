@@ -3638,7 +3638,16 @@ public class PolygonalMesh extends MeshBase {
             myBVTreeUpdated = true;
          }
          else if (!myBVTreeUpdated) {
-            tree.update();
+            if (tree.getType() == BVTree.Type.OBB) {
+               // OBBTree.update() only enlarges the existing boxes, which then
+               // stay loose after vertex changes (e.g., a non-rigid
+               // transformGeometry) and make later queries much slower, so
+               // rebuild the tree instead.
+               tree.build (this);
+            }
+            else {
+               tree.update();
+            }
             myBVTreeUpdated = true;
          }
          return tree;

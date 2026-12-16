@@ -673,11 +673,19 @@ public class RootModelManager {
                hidden = true;
             }
          }
+         catch (LinkageError e) {
+            // class depends on classes no longer on the classpath (e.g., a
+            // stale .class file left after its source or dependencies were
+            // removed). It can't be instantiated, so just omit it.
+            System.out.println (
+               "RootModelManager: omitting model class "+className+": "+e);
+            continue;
+         }
          catch (Error | Exception e) {
             // shouldn't happen - remove class if it does
             e.printStackTrace();
             continue;
-         }   
+         }
          String localName = className;
          if (localName.startsWith (pkg)) {
             localName = localName.substring (pkg.length());

@@ -913,8 +913,18 @@ public class ScalarSubElemField extends ScalarFemField {
 
    protected ScalarVertexFunction getVertexFunction () {
       double[] values = getValuesAtNodes();
-      return ((mcomp,vtx) -> getVertexValue (
-                 ((FemMeshComp)mcomp).getVertexAttachment(vtx), values));
+      return (
+         (mcomp, vtx) -> {
+            if (mcomp instanceof FemCutPlane) {
+               // cut plane vertices have no attachments; evaluate the field
+               // at the vertex position, as done in ScalarNodalField
+               return getValue (vtx.getWorldPoint());
+            }
+            else {
+               return getVertexValue (
+                  ((FemMeshComp)mcomp).getVertexAttachment(vtx), values);
+            }
+         });
    }
 
 }

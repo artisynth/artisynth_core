@@ -3660,6 +3660,14 @@ public class MultiPointSpring extends PointSpringBase
       int nump = numPoints();
       int numw = numWrappables();
       int numBlks = nump+numw;
+      for (int i=0; i<nump; i++) {
+         getPoint(i).setActiveJacobian (true);
+      }
+      for (int i=0; i<numw; i++) {
+         if (getWrappable(i) instanceof RigidBody) {
+            ((RigidBody)getWrappable(i)).setActiveJacobian (true);
+         }
+      }
       if (numBlks != myNumBlks) {
          allocateSolveBlocks();
       }

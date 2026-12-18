@@ -293,10 +293,6 @@ public class FrameNode3d extends DynamicComponentBase {
       myForce.scaledAdd (getMass(0), gacc);
    }
    
-   public boolean hasForce() {
-      return myNode.hasForce();
-   }
-
    public void getState (DataBuffer data) {
       data.dput (myPos);
       data.dput (myVel);

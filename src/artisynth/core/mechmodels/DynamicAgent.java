@@ -154,6 +154,41 @@ public interface DynamicAgent extends HasNumericState {
 
    public void setSolveIndex (int idx);
 
+   /**
+    * Queries whether this component has an active Jacobian, meaning that the
+    * diagonal block associated with this component in the system's position
+    * or velocity Jacobian may be non-zero. This is true if the component
+    * exerts its own state-dependent forces (typically associated with
+    * damping), or if it is connected to a force effector that implements a
+    * Jacobian. The setting is transient: it is reset to {@code false} each
+    * time the system's solve matrix structure is built, after which force
+    * effectors (including the component itself, which is also a force
+    * effector) set it via {@link #setActiveJacobian} within their {@code
+    * addSolveBlocks()} methods.
+    * 
+    * <p>The value is used to determine whether an attachment for which this
+    * component is the slave affects the system Jacobian. Any action that
+    * changes whether the component should have an active Jacobian (such as
+    * changing a damping parameter to or from zero) should therefore
+    * propagate a {@link StructureChangeEvent}, so that the solve matrix
+    * structure is rebuilt. This can be a <i>state-not-changed</i> event if
+    * the component's state structure is not altered.
+    *
+    * @return {@code true} if this component has an active Jacobian
+    */
+   public boolean hasActiveJacobian();
+
+   /**
+    * Sets whether this component has an active Jacobian. See {@link
+    * #hasActiveJacobian}. Force effectors that implement a Jacobian should
+    * call this with {@code true}, within their {@code addSolveBlocks()}
+    * method, for every dynamic component they act on.
+    *
+    * @param active if {@code true}, indicates that this component
+    * has an active Jacobian
+    */
+   public void setActiveJacobian (boolean active);
+
 //   public MatrixBlock getSolveBlock();
 
    /** 
@@ -318,22 +353,6 @@ public interface DynamicAgent extends HasNumericState {
     */
    public void setRandomForce();
    
-   /** 
-    * Queries whether or not this component actually exerts its own
-    * state-dependent forces (typically associated with damping). If
-    * it does not, then the component makes no contribution to its
-    * stiffness and damping matrices, a fact that can be exploited to
-    * improve the efficiency of the physics solve.
-    * 
-    * <p>Any action that alters the return value of this method should
-    * propagate a {@link StructureChangeEvent}. This can be
-    * a <i>state-not-changed</i> event if component's state structure
-    * is not altered (which it typically won't be).
-    * 
-    * @return <code>true</code> if this component exerts its own forces.
-    */
-   public boolean hasForce();
-
    public void getState (DataBuffer data);
 
    public void setState (DataBuffer data);

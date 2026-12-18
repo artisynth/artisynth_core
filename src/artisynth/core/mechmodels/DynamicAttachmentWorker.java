@@ -183,11 +183,12 @@ public class DynamicAttachmentWorker {
 
       MatrixBlock srowBlk = S.firstBlockInRow (bs);      
       MatrixBlock scolBlk = S.firstBlockInCol (bs);
-      // optimization: this attachment does not affect stiffness if the slave
-      // itself has no force and it is not connected to any other force
-      // effectors.
+      // optimization: this attachment does not affect stiffness if the
+      // slave's Jacobian is not active (i.e., it exerts no force of its own
+      // and is not acted on by any force effector implementing a Jacobian)
+      // and it has no off-diagonal blocks.
       if (srowBlk.next() == null && scolBlk.down() == null &&
-          !at.getSlave().hasForce()) {
+          !at.getSlave().hasActiveJacobian()) {
          return;
       }
       at.setSlaveAffectsStiffness (true);

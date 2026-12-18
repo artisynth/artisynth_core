@@ -25,6 +25,7 @@ public abstract class DynamicComponentBase extends RenderableComponentBase
    protected boolean myDynamicP;
    // Activity myActivity;
    protected int mySolveIdx = -1;
+   protected boolean myActiveJacobianP = false;
 
    /**
     * {@inheritDoc}
@@ -126,6 +127,14 @@ public abstract class DynamicComponentBase extends RenderableComponentBase
 
    public void setSolveIndex (int idx) {
       mySolveIdx = idx;
+   }
+
+   public boolean hasActiveJacobian() {
+      return myActiveJacobianP;
+   }
+
+   public void setActiveJacobian (boolean active) {
+      myActiveJacobianP = active;
    }
 
    public abstract void addSolveBlock (SparseNumberedBlockMatrix S);

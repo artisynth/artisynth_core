@@ -651,6 +651,8 @@ public abstract class PointSpringBase extends Spring
       }
 
       public void addSolveBlocks (SparseNumberedBlockMatrix M) {
+         pnt0.setActiveJacobian (true);
+         pnt1.setActiveJacobian (true);
          int bi0 = pnt0.getSolveIndex();
          int bi1 = pnt1.getSolveIndex();
 

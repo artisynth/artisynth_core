@@ -2054,6 +2054,9 @@ public abstract class MechSystemBase extends RenderableModelBase
       S.setVerticallyLinked (true);
       for (int i=0; i<myDynamicComponents.size(); i++) {
          DynamicComponent c = myDynamicComponents.get(i);
+         // reset active Jacobian flag; force effectors (including the
+         // component itself) will set it as needed in addGeneralSolveBlocks()
+         c.setActiveJacobian (false);
          if (c.getSolveIndex() != -1) {
             c.addSolveBlock (S);
          }

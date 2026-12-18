@@ -652,6 +652,8 @@ public abstract class JointBase extends BodyConnector  {
    
    private void addSolveBlocks (
       SparseNumberedBlockMatrix M, DynamicComponent ci, DynamicComponent cj) {
+      ci.setActiveJacobian (true);
+      cj.setActiveJacobian (true);
       int bi = ci.getSolveIndex();
       int bj = cj.getSolveIndex();
       if (bi != -1 && bj != -1) {

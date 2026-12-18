@@ -5185,6 +5185,14 @@ PointAttachable, ConnectableBody {
 
       for (int i = 0; i < myNodes.size(); i++) {
          FemNode3d node = myNodes.get(i);
+         node.setActiveJacobian (true);
+         if (node.hasDirector()) {
+            node.getBackNode().setActiveJacobian (true);
+         }
+         if (node.getFrameNode() != null) {
+            // frame-relative: stiffness is applied to the frame node
+            node.getFrameNode().setActiveJacobian (true);
+         }
          for (FemNodeNeighbor nbr : getNodeNeighbors(node)) {
             nbr.addSolveBlocks (S, node);
          }

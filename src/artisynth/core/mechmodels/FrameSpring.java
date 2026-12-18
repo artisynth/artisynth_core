@@ -1353,6 +1353,10 @@ public class FrameSpring extends Spring
    }
 
    public void addSolveBlocks (SparseNumberedBlockMatrix M) {
+      myFrameA.setActiveJacobian (true);
+      if (myFrameB != null) {
+         myFrameB.setActiveJacobian (true);
+      }
       int bi0 = myFrameA.getSolveIndex();
       int bi1 = myFrameB != null ? myFrameB.getSolveIndex() : -1;
 

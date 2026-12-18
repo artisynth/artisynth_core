@@ -669,7 +669,7 @@ public class RigidBody extends Frame implements CollidableBody, HasSurfaceMesh,
          PropertyUtils.propagateValue (
             this, "inertialDamping", d, myInertialDampingMode);
       if (hadZeroValue != (myInertialDamping == 0)) {
-         // return value of hasForces() will be changed
+         // active Jacobian status will be changed
          notifyParentOfChange (
             StructureChangeEvent.defaultStateNotChangedEvent); 
       }
@@ -685,14 +685,17 @@ public class RigidBody extends Frame implements CollidableBody, HasSurfaceMesh,
          PropertyUtils.setModeAndUpdate (
             this, "inertialDamping", myInertialDampingMode, mode);
       if (hadZeroValue != (myInertialDamping == 0)) {
-         // return value of hasForces() will be changed
+         // active Jacobian status will be changed
          notifyParentOfChange (
             StructureChangeEvent.defaultStateNotChangedEvent); 
       }
    }
 
-   public boolean hasForce() {
-      return (super.hasForce() || myInertialDamping != 0);
+   public void addSolveBlocks (SparseNumberedBlockMatrix S) {
+      super.addSolveBlocks (S);
+      if (myInertialDamping != 0) {
+         setActiveJacobian (true);
+      }
    }
 
    protected boolean hasMassMeshes() {

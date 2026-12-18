@@ -313,10 +313,12 @@ public class PointPlaneForce extends RenderableComponentBase
     * {@inheritDoc}
     */
    public void addSolveBlocks (SparseNumberedBlockMatrix M) {
-      if (!myEnabledP) {
-         return;
+      // set active Jacobian flags even if not enabled, since changes to
+      // 'enabled' do not cause the solve matrix to be rebuilt
+      if (myPoint != null) {
+         myPoint.setActiveJacobian (true);
       }
-      // no need to add anything unless the plane is attached to a Frame
+      // no need to add blocks unless the plane is attached to a Frame
    }
 
    /**

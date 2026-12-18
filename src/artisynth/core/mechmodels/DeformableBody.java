@@ -545,6 +545,12 @@ public abstract class DeformableBody extends RigidBody
       }     
    }
    
+   @Override public void addSolveBlocks (SparseNumberedBlockMatrix S) {
+      super.addSolveBlocks (S);
+      // deformable bodies always exert elastic forces
+      setActiveJacobian (true);
+   }
+
    @Override public void addPosJacobian (SparseNumberedBlockMatrix S, double s) {
        if (mySolveBlockNum != -1) {
           MatrixNdBlock blk =

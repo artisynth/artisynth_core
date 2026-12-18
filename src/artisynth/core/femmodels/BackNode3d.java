@@ -392,10 +392,6 @@ public class BackNode3d extends DynamicComponentBase
       myForce.scaledAdd (getMass(0), gacc);
    }
    
-   public boolean hasForce() {
-      return false;
-   }
-
    public void getState (DataBuffer data) {
       data.dput (getPosition());
       data.dput (myVel);

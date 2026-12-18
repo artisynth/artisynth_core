@@ -590,10 +590,12 @@ public class PointMeshForce extends RenderableComponentBase
     * {@inheritDoc}
     */
    public void addSolveBlocks (SparseNumberedBlockMatrix M) {
-      if (!myEnabledP) {
-         return;
+      // set active Jacobian flags even if not enabled, since changes to
+      // 'enabled' do not cause the solve matrix to be rebuilt
+      for (PointInfo pinfo : myPointInfo) {
+         pinfo.myPoint.setActiveJacobian (true);
       }
-      // no need to add anything unless the plane is attached to a Frame
+      // no blocks to add since the mesh is fixed
    }
 
    /**

@@ -173,7 +173,10 @@ public class Point extends DynamicComponentBase
    }
 
    public void addSolveBlocks (SparseNumberedBlockMatrix S) {
-      // nothing to do
+      // no blocks to add; just set active Jacobian if needed
+      if (myPointDamping != 0) {
+         setActiveJacobian (true);
+      }
    }
 
    public int getJacobianType() {
@@ -437,7 +440,7 @@ public class Point extends DynamicComponentBase
          PropertyUtils.propagateValue (
             this, "pointDamping", d, myPointDampingMode);
       if (hadZeroValue != (myPointDamping == 0)) {
-         // return value of hasForces() will be changed
+         // active Jacobian status will be changed
          notifyParentOfChange (
             StructureChangeEvent.defaultStateNotChangedEvent); 
       }
@@ -453,16 +456,12 @@ public class Point extends DynamicComponentBase
          PropertyUtils.setModeAndUpdate (
             this, "pointDamping", myPointDampingMode, mode);
       if (hadZeroValue != (myPointDamping == 0)) {
-         // return value of hasForces() will be changed
+         // active Jacobian status will be changed
          notifyParentOfChange (
             StructureChangeEvent.defaultStateNotChangedEvent); 
       }      
    }
    
-   public boolean hasForce() {
-      return myPointDamping != 0;
-   }
-
    /**
     * {@inheritDoc}
     */

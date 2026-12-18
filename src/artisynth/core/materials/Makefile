@@ -11,6 +11,7 @@ JAVA_TEST_PROGRAMS = \
 	TensorUtilsTest \
 	Thelen2003AxialMuscleTest \
 	EquilibriumAxialMuscleTest \
+	HuxleyAxialMuscleTest
 	PowerFrameMaterialTest
 
 default: build

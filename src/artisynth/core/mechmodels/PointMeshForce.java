@@ -19,12 +19,14 @@ import artisynth.core.modelbase.*;
 import artisynth.core.util.*;
 import maspack.geometry.BVFeatureQuery;
 import maspack.geometry.Face;
+import maspack.geometry.HalfEdge;
 import maspack.geometry.MeshBase;
 import maspack.geometry.PolygonalMesh;
 import maspack.matrix.Matrix;
 import maspack.matrix.Matrix3d;
 import maspack.matrix.Point3d;
 import maspack.matrix.SparseNumberedBlockMatrix;
+import maspack.matrix.Vector2d;
 import maspack.matrix.Vector3d;
 import maspack.properties.HasProperties;
 import maspack.properties.PropertyList;
@@ -56,10 +58,14 @@ public class PointMeshForce extends RenderableComponentBase
       Vector3d myNrm;
       double myDist;
       double myDistDot;
+      NearestFeature myFeature;  // mesh feature containing the nearest point
+      Vector3d myEdgeDir;        // unit edge direction if myFeature is EDGE
 
       PointInfo (Point point) {
          myPoint = point;
          myNrm = new Vector3d();
+         myEdgeDir = new Vector3d();
+         myFeature = NearestFeature.FACE;
       }
 
       void applyForce() {
@@ -104,6 +110,34 @@ public class PointMeshForce extends RenderableComponentBase
             K.outerProduct (myNrm, myNrm);
             double dfdd = computeDfdd (d);
             K.scale (s*dfdd);
+            if (myFeature != NearestFeature.FACE && myDist != 0) {
+               // If the nearest point is on an edge or vertex, the normal
+               // rotates as the point moves, with dn/dp = -sgn P / |d|,
+               // where sgn = 1 if the point is inside the mesh and -1
+               // otherwise, and P is the projection orthogonal to the normal
+               // (and also to the edge direction, for edges). This adds a
+               // term f dn/dp = (f/d) P, where d is the signed distance.
+               // (The non-symmetric term arising from the variation of the
+               // damping force's normal velocity is ignored.)
+               //
+               // Note: the feature is determined from barycentric
+               // coordinates only, so a nearest point lying on an edge
+               // between two coplanar faces (such as the diagonal of a
+               // triangulated quad) is treated as an edge, and the term is
+               // added even though the normal does not actually rotate. This
+               // requires the nearest point to lie within FEATURE_TOL of the
+               // edge, which is unlikely in practice.
+               Matrix3d P = new Matrix3d();
+               P.outerProduct (myNrm, myNrm);
+               if (myFeature == NearestFeature.EDGE) {
+                  P.addOuterProduct (myEdgeDir, myEdgeDir);
+               }
+               P.negate();
+               P.m00 += 1;
+               P.m11 += 1;
+               P.m22 += 1;
+               K.scaledAdd (s*computeForceMag()/myDist, P);
+            }
             M.getBlock(idx,idx).add (K);
          }
       }
@@ -123,6 +157,19 @@ public class PointMeshForce extends RenderableComponentBase
          }
       }     
    }
+
+   /**
+    * Mesh feature containing the point nearest to a mesh-interacting point.
+    */
+   private enum NearestFeature {
+      FACE,
+      EDGE,
+      VERTEX
+   };
+
+   // tolerance used to determine if a barycentric coordinate of the nearest
+   // point is zero, indicating that the point lies on an edge or vertex
+   private static final double FEATURE_TOL = 1e-12;
 
    MeshComponent myMeshComp; // contains the contacting mesh
    PolygonalMesh myMesh;     // explicit reference to the contacting mesh
@@ -518,20 +565,78 @@ public class PointMeshForce extends RenderableComponentBase
    }
 
    /**
+    * Determines the mesh feature (face, edge or vertex) containing the
+    * nearest point, based on its barycentric coordinates {@code uv} with
+    * respect to the second and third face vertices. If the feature is an
+    * edge, also computes the edge direction in world coordinates.
+    */
+   private void updateNearestFeature (PointInfo pinfo, Face face, Vector2d uv) {
+      double[] w = new double[] { 1-uv.x-uv.y, uv.x, uv.y };
+      int nzero = 0;
+      int zeroIdx = -1;
+      for (int i=0; i<3; i++) {
+         if (Math.abs(w[i]) <= FEATURE_TOL) {
+            nzero++;
+            zeroIdx = i;
+         }
+      }
+      if (nzero == 0) {
+         pinfo.myFeature = NearestFeature.FACE;
+      }
+      else if (nzero == 1) {
+         pinfo.myFeature = NearestFeature.EDGE;
+         // edge is opposite the vertex whose coordinate is zero. Vertex
+         // ordering is the same as that used by BVFeatureQuery
+         HalfEdge he = face.firstHalfEdge();
+         Point3d p0 = he.head.pnt;
+         he = he.getNext();
+         Point3d p1 = he.head.pnt;
+         Point3d p2 = he.getNext().head.pnt;
+         Vector3d edir = pinfo.myEdgeDir;
+         switch (zeroIdx) {
+            case 0: edir.sub (p2, p1); break;
+            case 1: edir.sub (p2, p0); break;
+            default: edir.sub (p1, p0); break;
+         }
+         if (!myMesh.meshToWorldIsIdentity()) {
+            edir.transform (myMesh.getMeshToWorld());
+         }
+         edir.normalize();
+      }
+      else {
+         pinfo.myFeature = NearestFeature.VERTEX;
+      }
+   }
+
+   /**
     * Called at least once per simulation step to compute the contact distance
     * and normals of each point with respect to the mesh.
     */
    private void updatePointInfo() {
       BVFeatureQuery query = new BVFeatureQuery();
       Point3d nearest = new Point3d();
+      Vector2d uv = new Vector2d();
       for (PointInfo pinfo : myPointInfo) {
          Point3d pos = pinfo.myPoint.getPosition();
          boolean inside = query.isInsideOrientedMesh (myMesh, pos, -1);
+         Face face = null;
          if (inside || !myUnilateral) {
-            Face face = query.getFaceForInsideOrientedTest (nearest, /*uv=*/null);
-            if (!myMesh.meshToWorldIsIdentity()) {
-               nearest.transform (myMesh.getMeshToWorld());
+            face = query.getFaceForInsideOrientedTest (nearest, uv);
+            if (face != null) {
+               // nearest is returned in mesh local coordinates
+               if (!myMesh.meshToWorldIsIdentity()) {
+                  nearest.transform (myMesh.getMeshToWorld());
+               }
             }
+            else {
+               // point is outside the mesh's bounding volume hierarchy, so
+               // the inside test did not compute a nearest face. Find it
+               // explicitly; nearest is returned in world coordinates.
+               face = query.nearestFaceToPoint (nearest, uv, myMesh, pos);
+            }
+         }
+         if (face != null) {
+            updateNearestFeature (pinfo, face, uv);
             if (inside) {
                pinfo.myNrm.sub (nearest, pos);
             }

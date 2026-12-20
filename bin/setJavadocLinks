@@ -69,6 +69,9 @@ $outfileName = "-";
 # if not zero, indicates that this program is being run on postscript
 $postscript = 0;
 
+# constructor pattern for Java 21
+$cpat = "&lt;init&gt;";
+
 sub printUsageAndExit {
     print "Usage: setJavadocLinks [--jdocDir <dir>] [--jdocUrl <url>]\n";
     print "       [--jdocUrlVersion <jdkVersion>] [--docBase <url>]\n";
@@ -238,14 +241,16 @@ sub fixMethodRef {
     $classFile =~ s/\./\//g;
     $classFile =~ s/\$/\./g;
     $classFile = $classFile . ".html";
+    # in html, [] may appear as %5B%5D
+    $methodArgs =~ s/%5B%5D/\[\]/g;
     # create an expression for matching the current argument string
     # againts the arguments found in the javadoc file
     my $argexp = $methodArgs;
     # backslash any dots or braces
-
+    my $constructorName = $className =~ s/.*[.\$]//r;
     # get a hashTable mapping each method name to an array of
     # possible argument lists
-    my %methodTable = getMethodTable ("$jdocDir/$classFile");
+    my %methodTable = getMethodTable ("$jdocDir/$classFile", $constructorName);
     $argexp =~ s/([\.\[\]])/\\\1/g;
     if ($jdocUrlVersion eq "1.8") {
         # argument types are separated by '-'
@@ -290,6 +295,9 @@ sub fixMethodRef {
     #   return "\@JDOCBEGIN/$classFile\#$methodName\\\($methodArgs\\\)";
     #}
     else {
+        if ($methodName eq $constructorName) {
+            $methodName = "<init>";
+        }
         # argument list is delimited by '(' and ')'
         return "\@JDOCBEGIN/$classFile\#$methodName\($methodArgs\)";
     }
@@ -300,6 +308,7 @@ sub fixMethodRef {
 # in the hashtable 'allMethodTables' for later use.
 sub getMethodTable {
     my $file = $_[0];
+    my $constructorName = $_[1];
     $methodTabRef = $allMethodTables{$file};
     if ($methodTabRef != null) {
 	return %{ $methodTabRef };
@@ -314,11 +323,15 @@ sub getMethodTable {
     else {
         # This works for Java 21; not sure about others. Put braces
         # around 'detail' so that name and arglist are still $2 and $3.
-        $methodMatch = "\"(detail)\"\\s*id=\"([a-zA-Z_][\\w_]*)\\(([^)]*)\\)\"";
+        $methodMatch =
+            "\"(detail)\"\\s*id=\"([a-zA-Z_][\\w_]*|$cpat)\\(([^)]*)\\)\"";
     }
     while (<JAVADOC_INPUT>) { 
 	while ( /$methodMatch/g ) {
             $methodname = $2;
+            if ($methodname eq $cpat) {
+                $methodname = $constructorName;
+            }
             $arglist = $3;
             if ($jdocUrlVersion eq "1.8" and $jdocVersion ne "1.8") {
                # convert argument separators from '-' to ','

@@ -104,7 +104,7 @@ These properties can be set and retrieved using the methods
 \methodspace{0.5em}
 %
 \methodentry
-{\fem.FemModel.setMaterial(FemMaterial)}%
+{\fem.FemModel.setMaterial(T)}%
 {void setMaterial (FemMaterial mat)}%
 {Sets the FEM's material.}%
 %
@@ -1838,7 +1838,7 @@ signatures for these include:
 \midline
 %
 \methodentry
-{\fem.PointFem3dAttachment.setFromNodes(FemNode:A,double:A)}%
+{\fem.PointFem3dAttachment.setFromNodes(FemNode[],double[])}%
 {void setFromNodes (FemNode[] nodes, double[] weights)}%
 {\ }%
 %
@@ -1848,7 +1848,7 @@ signatures for these include:
 {\ }%
 %
 \methodentry
-{\fem.PointFem3dAttachment.setFromNodes(Point3d,FemNode:A)}%
+{\fem.PointFem3dAttachment.setFromNodes(Point3d,FemNode[])}%
 {boolean setFromNodes (Point3d pos, FemNode[] nodes)}%
 {\ }%
 %
@@ -2092,7 +2092,7 @@ those available in the implementing class {\tt PointFem3dAttachment}:
 {\ }%
 %
 \methodentry
-{\fem.FemMarker.setFromNodes(FemNode:A,double:A)}%
+{\fem.FemMarker.setFromNodes(FemNode[],double[])}%
 {void setFromNodes (FemNode[] nodes, double[] weights)}%
 {\ }%
 %
@@ -2102,7 +2102,7 @@ those available in the implementing class {\tt PointFem3dAttachment}:
 {\ }%
 %
 \methodentry
-{\fem.FemMarker.setFromNodes(FemNode:A)}%
+{\fem.FemMarker.setFromNodes(FemNode[])}%
 {boolean setFromNodes (FemNode[] nodes)}%
 {\ }%
 %
@@ -2130,7 +2130,7 @@ which combine these with the {\tt addMarker()} call:
 {\ }%
 %
 \methodentry
-{\fem.FemModel.addMarker(FemMarker,FemNode:A,double:A)}%
+{\fem.FemModel.addMarker(FemMarker,FemNode[],double[])}%
 {void addMarker (FemMarker mkr, FemNode[] nodes, double[] weights)}%
 {\ }%
 %
@@ -2140,7 +2140,7 @@ which combine these with the {\tt addMarker()} call:
 {\ }%
 %
 \methodentry
-{\fem.FemModel.addMarker(FemMarker,FemNode:A)}%
+{\fem.FemModel.addMarker(FemMarker,FemNode[])}%
 {boolean addMarker (FemMarker mkr, FemNode[] nodes)}%
 {\ }%
 %
@@ -2450,7 +2450,7 @@ frame's current pose.}%
 {Attaches to the specified nodes using the given weights.}%
 %
 \methodentry
-{\fem.FemAttachedFrame.setFromNodes(FemNode3d:A,double:A)}%
+{\fem.FemAttachedFrame.setFromNodes(FemNode3d[],double[])}%
 {boolean setFromNodes (\brh FemNode3d[] nodes, double[] weights)}%
 {Attaches to the specified nodes using the given weights.}%
 %
@@ -2461,7 +2461,7 @@ frame's current pose.}%
 on the frame's current pose.}%
 %
 \methodentry
-{\fem.FemAttachedFrame.setFromNodes(FemNode3d:A)}%
+{\fem.FemAttachedFrame.setFromNodes(FemNode3d[])}%
 {boolean setFromNodes (FemNode3d[] nodes)}%
 {Attaches to the specified nodes using inverse-distance weighting based
 on the frame's current pose.}%
@@ -5363,21 +5363,44 @@ set to {\tt Stress}).}
 \end{figure}
 
 A FEM model can also be rendered using its surface mesh and/or other
-mesh geometry (Section \ref{femElemRender:fig}). How meshes are
-rendered is controlled by the property {\sf surfaceRendering}, which
-can be assigned any of the values shown in
-Table \ref{surfaceRendering:tab}. The value {\tt None} causes nothing
-to be rendered, while {\tt Shaded} causes a mesh to be rendered using
-the standard rendering properties appropriate to that mesh. For
-polygonal meshes (which include the surface mesh), this will be done
-according to the {\it face} rendering properties in same way as for
-rigid bodies (Section \ref{rigidBodyRendering:sec}). These properties
-include {\sf faceColor}, {\sf shading}, {\sf alpha}, {\sf faceStyle},
-{\sf drawEdges}, {\sf edgeWidth}, and {\sf edgeColor} (or {\sf
-lineColor} if the former is not set). The following code
-fragment sets an FEM surface to be rendered with blue-gray
-faces and dark blue edges (Figure \ref{femSurfaceRender:fig}, left):
-\pdfbreak
+mesh geometry (Section \ref{sec:fem:geometry}). These meshes are
+contained in mesh components (instances of
+\javaclass[\fem]{FemMeshComp}), and are rendered as described in
+Section \ref{MeshComponentRendering:sec}, using render properties that
+are set in the same way as for rigid bodies (Section
+\ref{rigidBodyRendering:sec}). The relevant properties depend on the
+mesh type:
+
+\begin{itemize}
+
+\item Polygonal meshes (which include the surface mesh) are drawn
+using the face rendering properties, such as {\sf faceColor}, {\sf
+shading}, {\sf alpha}, {\sf faceStyle}, {\sf drawEdges}, {\sf
+edgeWidth}, and {\sf edgeColor} (or {\sf lineColor} if the former is
+not set).
+
+\item Polyline meshes are drawn using the line rendering properties,
+including {\sf edgeColor} (or {\sf lineColor} if the former is not
+set), {\sf lineStyle}, {\sf lineWidth}, and {\sf lineRadius}.
+
+\item Point meshes are drawn using the point rendering properties,
+including {\sf pointColor}, {\sf pointStyle}, {\sf pointSize}, and
+{\sf pointRadius}.
+
+\end{itemize}
+
+\noindent
+Mesh normals can
+also be drawn using the {\sf normalRenderLen} property.
+
+FEM mesh rendering can also be configured to show stress or strain
+values, or be switched off, as described by the property {\sf
+surfaceRendering} (Table \ref{surfaceRendering:tab}). The value {\tt None}
+causes nothing to be rendered, while {\tt Shaded} causes a mesh to be
+rendered using the standard rendering properties appropriate to that
+mesh, as described above. The following code fragment sets an FEM
+surface to be rendered with blue-gray faces and dark blue edges
+(Figure \ref{femSurfaceRender:fig}, left):
 %
 \begin{lstlisting}[]
 import java.awt.Color;
@@ -5396,7 +5419,7 @@ import \fem.FemModel.SurfaceRender;
 %
 \begin{table}[ht]
 \caption{Values of the {\sf surfaceRendering} property
-controlling how a polygonal FEM is displayed. Scalar stress/strain
+controlling how FEM meshes are displayed. Scalar stress/strain
 measures are described in
 Section \ref{ScalarStressStrainMeasures:sec}}
 \begin{center}
@@ -5419,10 +5442,20 @@ Value & Description\\
 \label{surfaceRendering:tab}
 \end{table}
 %
-Other values of {\sf surfaceRendering} cause polygonal meshes to be
-displayed as a color map showing the various stress or strain measures
-shown in Table \ref{surfaceRendering:tab} and described in greater
-detail in Section \ref{ScalarStressStrainMeasures:sec}.  The fragment
+Other values of {\sf surfaceRendering} cause meshes to be displayed
+as a color map showing the various stress or strain measures shown in
+Table \ref{surfaceRendering:tab} and described in greater detail in
+Section \ref{ScalarStressStrainMeasures:sec}. This is done by
+assigning a color to each mesh vertex, based on the stress or strain
+value interpolated from the FEM nodes. These vertex colors then
+replace the faces of polygonal meshes, the lines of polyline meshes,
+and the points of point meshes, overriding the colors ({\sf
+faceColor}, {\sf edgeColor}/{\sf lineColor}, or {\sf pointColor}) that
+would otherwise be used. The edges of polygonal meshes, if drawn, are
+still rendered using {\sf edgeColor} (or {\sf lineColor}). Color map
+rendering is most commonly
+used for polygonal meshes, but it also applies to polyline and point
+meshes. The fragment
 below sets an FEM surface to be rendered to show the von Mises stress
 (Figure \ref{femSurfaceRender:fig}, right), while also rendering the
 edges as dark blue:

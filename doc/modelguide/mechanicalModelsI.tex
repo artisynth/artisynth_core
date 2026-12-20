@@ -103,6 +103,94 @@ recomputed at the start of each simulation step. Applications (and custom
 defined force effectors in particular) can add to the net force using {\tt
 addForce()}.
 
+During simulation, unless a point is set to be parametric (Section
+\ref{ParametricAndAttached:sec}), its position and velocity are updated in
+response to forces, so setting these generally makes sense only for
+specifying initial conditions. For parametric points, their position
+{\it can} be controlled during the simulation, but in that case it is
+usually recommended to set the {\it target position} and/or {\it
+target velocity}, as described in Section
+\ref{ControllerImplementation:sec}.
+
+
+\subsubsection{Pure points}
+\label{PurePoints:sec}
+
+Most points used by applications are subclasses of {\tt Point}, such
+as particles (discussed next) and markers (e.g.,
+Section \ref{FrameMarkers:sec}). However, pure points can be created,
+using constructors such as
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.Point.Point(Point3d)}%
+{Point (Point3d pos)}%
+{Create a point at a specified position.}%
+%
+\methodentry
+{\mech.Point.Point(String,Point3d)}%
+{Point (String name, Point3d pos)}%
+{Create a named point at a specified position.}%
+%
+\midline
+\end{methodtable}
+%
+Once created, they can be added to a {\tt MechModel}, as illustrated
+by the following code fragment:
+%
+\begin{lstlisting}[]
+import artisynth.core.mechmodels.Point;
+import maspack.matrix.Point3d;
+...
+   MechModel mech; 
+   ...
+
+   Point p = new Point (new Point3d (1.0, 2.0, 3.0));
+   mech.addPoint (p);
+\end{lstlisting}
+%
+This places the point in the model's standard {\tt points} container,
+which can be managed by the following {\tt MechModel} methods:
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.MechModel.addPoint()}%
+{void addPoint (Point p)}%
+{Adds point {\tt p} to the container.}%
+%
+\methodentry
+{\mech.MechModel.removePoint()}%
+{boolean removePoint (Point p)}%
+{Removes point {\tt p} from the container.}%
+%
+\methodentry
+{\mech.MechModel.clearPoints()}%
+{void clearPoints()}%
+{Removes all points.}%
+%
+\methodentry
+{\mech.MechModel.points()}%
+{PointList<Point> points()}%
+{Returns the {\tt points} container.}%
+%
+%\methodspace{0.5em}%
+%\brh
+\midline
+\end{methodtable}
+If desired, applications can also place points in custom containers
+(Section \ref{GeneralComponentArrangements:sec}).
+
+A pure point has no mass, is non-dynamic
+(Section \ref{ParametricAndAttached:sec}), and hence does not respond
+to force inputs during simulation. However, it can be used as an
+anchor point for springs and other force effectors, and can also be
+attached to other dynamic components
+(Section \ref{sec:mech:pointattachments}).
+
 \subsection{Particles}
 
 Particles, implemented by
@@ -276,7 +364,7 @@ following methods can be used to query and set the material:
 {Returns the current material.}%
 %
 \methodentry
-{\mech.PointSpringBase.setMaterial(AxialMaterial)}%
+{\mech.PointSpringBase.setMaterial(T)}%
 {void setMaterial (AxialMaterial mat)}%
 {Sets the current material.}%
 %
@@ -528,7 +616,328 @@ respectively, while the last method should return {\tt true} if
 $\partial f(l, \dot l, a) / \partial \dot l \equiv 0$; i.e., it is
 always 0.
 
-\section{Rigid bodies}
+\section{Frames and rigid bodies}
+
+\subsection{Frames}
+\label{Frames:sec}
+
+Frames are instances of the class
+\javaclass[artisynth.core.mechmodels]{Frame}, and are dynamic components
+that describe a three-dimensional coordinate frame. Each frame contains a
+six-dimensional position and orientation state, known as its {\it pose},
+and a corresponding six-dimensional velocity state. Subclasses of {\tt
+Frame} include \javaclass[\mech]{RigidBody} (Section
+\ref{RigidBodies:sec}), attached frames such as
+\javaclass[\mech]{FrameAttachedFrame} (Section \ref{attachedFrames:sec}),
+and confinement regions (Section \ref{ConfinementRegions:sec}).
+
+A frame's pose is described by a
+\javaclass[maspack.matrix]{RigidTransform3d} (Section
+\ref{RigidTransform3d:sec}) that gives the transform from frame to world
+coordinates. The pose for a frame A therefore specifies the rigid transform
+$\T_{AW}$. The pose, along with its translational and rotational
+components, can be accessed by the following methods:
+%
+\begin{methodtable}{0.55}{0.45}
+\midline
+%
+\methodentry
+{\mech.Frame.getPose()}%
+{RigidTransform3d getPose()}%
+{Returns the frame's pose.}%
+%
+\methodentry
+{\mech.Frame.getPose(RigidTransform3d)}%
+{void getPose (RigidTransform3d T)}%
+{Gets the frame's pose in {\tt T}.}%
+%
+\methodentry
+{\mech.Frame.setPose(RigidTransform3d)}%
+{void setPose (RigidTransform3d T)}%
+{Sets the frame's pose.}%
+%
+\methodentry
+{\mech.Frame.getPosition()}%
+{Point3d getPosition()}%
+{Returns the position of the frame's origin.}%
+%
+\methodentry
+{\mech.Frame.setPosition(Point3d)}%
+{void setPosition (Point3d pos)}%
+{Sets the position of the frame's origin.}%
+%
+\methodentry
+{\mech.Frame.getOrientation()}%
+{AxisAngle getOrientation()}%
+{Returns the frame's orientation.}%
+%
+\methodentry
+{\mech.Frame.getOrientation(AxisAngle)}%
+{void getOrientation (AxisAngle axisAng)}%
+{Gets the frame's orientation in {\tt axisAng}.}%
+%
+\methodentry
+{\mech.Frame.setOrientation(AxisAngle)}%
+{void setOrientation (AxisAngle axisAng)}%
+{Sets the frame's orientation.}%
+%
+\midline
+\end{methodtable}
+%
+The objects returned by the {\tt get} methods without arguments should
+be treated as read-only, while those with arguments copy the requested value
+into the argument. The position and orientation are also exposed as the
+properties {\sf position} and {\sf orientation}.
+
+A frame's velocity is described by a
+\javaclass[maspack.spatialmotion]{Twist} (Section \ref{SpatialVectors:sec}),
+containing the translational velocity of its origin and its angular
+velocity, both expressed in world coordinates. It can be accessed by the
+following methods:
+%
+\begin{methodtable}{0.55}{0.45}
+\midline
+%
+\methodentry
+{\mech.Frame.getVelocity()}%
+{Twist getVelocity()}%
+{Returns the frame's velocity.}%
+%
+\methodentry
+{\mech.Frame.getVelocity(Twist)}%
+{void getVelocity (Twist vel)}%
+{Gets the frame's velocity in {\tt vel}.}%
+%
+\methodentry
+{\mech.Frame.setVelocity(Twist)}%
+{void setVelocity (Twist vel)}%
+{Sets the frame's velocity.}%
+%
+\midline
+\end{methodtable}
+
+Frames also maintain forces, described by a
+\javaclass[maspack.spatialmotion]{Wrench} containing a translational force
+and a moment, both expressed in world coordinates, with the moment taken
+about the frame's origin. Force accessors include:
+%
+\begin{methodtable}{0.55}{0.45}
+\midline
+%
+\methodentry
+{\mech.Frame.getForce()}%
+{Wrench getForce()}%
+{Returns the net force on the frame.}%
+%
+\methodentry
+{\mech.Frame.getForce(Wrench)}%
+{void getForce (Wrench w)}%
+{Gets the net force on the frame in {\tt w}.}%
+%
+\methodentry
+{\mech.Frame.addForce(Wrench)}%
+{void addForce (Wrench w)}%
+{Adds {\tt w} to the frame's net force.}%
+%
+\methodentry
+{\mech.Frame.getExternalForce()}%
+{Wrench getExternalForce()}%
+{Returns the external force acting on the frame.}%
+%
+\methodentry
+{\mech.Frame.setExternalForce(Wrench)}%
+{void setExternalForce (Wrench w)}%
+{Sets the external force acting on the frame to {\tt w}.}%
+%
+\midline
+\end{methodtable}
+%
+As with points (Section \ref{Points:sec}), external forces are set
+explicitly by the application and remain the same until \pdfbreak {\tt
+setExternalForce()} is called again, while net forces are the sum of the
+external forces plus all other forces, and are zeroed and recomputed at the
+start of each simulation step.
+
+During simulation, unless a frame is set to be parametric (Section
+\ref{ParametricAndAttached:sec}), its pose and velocity are updated in
+response to forces, so setting these generally makes sense only for
+setting initial conditions. For parametric frames, their pose {\it
+can} be controlled during the simulation, but in that case it is
+usually recommended to set the {\it target pose} and/or {\it target
+velocity}, as described in Section
+\ref{ControllerImplementation:sec}.
+
+\subsection{Pure frames}
+\label{PureFrames:sec}
+
+Most frames used by applications are subclasses of {\tt Frame}, such as
+rigid bodies (Section \ref{RigidBodies:sec}). However, pure frames can be
+created, using the constructors
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.Frame.Frame()}%
+{Frame ()}%
+{Create a frame located at the world origin.}%
+%
+\methodentry
+{\mech.Frame.Frame(RigidTransform3d)}%
+{Frame (RigidTransform3d T)}%
+{Create a frame with a specified pose.}%
+%
+\methodentry
+{\mech.Frame.Frame(String,RigidTransform3d)}%
+{Frame (String name, RigidTransform3d T)}%
+{Create a named frame with a specified pose.}%
+%
+\midline
+\end{methodtable}
+%
+Once created, they can be added to a {\tt MechModel}, as illustrated
+by the following code fragment:
+%
+\begin{lstlisting}[]
+import artisynth.core.mechmodels.Frame;
+import maspack.matrix.RigidTransform3d;
+...
+   MechModel mech;
+   ...
+
+   // frame located at (1, 0, 0), rotated by 90 degrees about z
+   Frame frame =
+      new Frame ("frame", new RigidTransform3d (1, 0, 0, 0, 0, 1, Math.PI/2));
+   mech.addFrame (frame);
+\end{lstlisting}
+%
+This places the frame in the model's standard {\tt frames} container,
+which can be managed by the following {\tt MechModel} methods:
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.MechModel.addFrame()}%
+{void addFrame (Frame f)}%
+{Adds frame {\tt f} to the container.}%
+%
+\methodentry
+{\mech.MechModel.removeFrame()}%
+{boolean removeFrame (Frame f)}%
+{Removes frame {\tt f} from the container.}%
+%
+\methodentry
+{\mech.MechModel.clearFrames()}%
+{void clearFrames()}%
+{Removes all frames.}%
+%
+\methodentry
+{\mech.MechModel.frames()}%
+{RenderableComponentList<Frame> frames()}%
+{Returns the {\tt frames} container.}%
+%
+\midline
+\end{methodtable}
+Applications are also free to place frames in custom containers
+(Section \ref{GeneralComponentArrangements:sec}).
+
+A pure frame has no mass, is non-dynamic
+(Section \ref{ParametricAndAttached:sec}), and hence does not respond
+to force inputs during simulation. However, it can be used as a reference
+coordinate frame for other components, such as frame markers (Section
+\ref{FrameMarkers:sec}) and frame springs (Section \ref{FrameSprings:sec}), 
+and can also be attached to other dynamic components (Section
+\ref{sec:mech:frameattachments}).
+
+\subsection{Rendering frames}
+\label{RenderingFrames:sec}
+
+\begin{figure}[h]
+\begin{center}
+\begin{tabular}{cc}
+ \iflatexml
+   \includegraphics[]{images/hipBodyLineAxes}&
+   \includegraphics[]{images/hipBodyArrowAxes}\\
+ \else
+   \includegraphics[width=2.5in]{images/hipBodyLineAxes}&
+   \includegraphics[width=2.5in]{images/hipBodyArrowAxes}\\
+ \fi
+\end{tabular}
+\end{center}
+\caption{Axes for a rigid body (which is a subclass of {\tt Frame})
+rendered with {\sf axisDrawStyle}
+set to {\tt LINE} (left) and {\tt ARROW} (right).}
+\label{AxisRendering:fig}
+\end{figure}
+
+A frame can be made visible by drawing its coordinate axes, as
+specified by its {\sf axisLength} and {\sf axisDrawStyle} properties.
+Setting {\sf axisLength} to a positive value will cause the frame's
+$x$, $y$ and $z$ axes to be drawn, with the indicated length, and
+colored red, green, and blue, respectively. The {\tt axisDrawStyle}
+property controls how the axes are rendered (Figure
+\ref{AxisRendering:fig}). It has the type
+\javaclass[maspack.render]{Renderer\$AxisDrawStyle}, and can
+be set to the following values:
+%
+\begin{description}
+
+\item[OFF]\mbox{}
+
+Axes are not rendered.
+
+\item[LINE]\mbox{}
+
+Axes are rendered as simple red-green-blue lines,
+with a width given by the frame's {\sf lineWidth} rendering property.
+
+\item[ARROW]\mbox{}
+
+Axes are rendered as solid red-green-blue arrows.
+
+\end{description}
+%
+
+As with other properties, {\sf axisLength} and {\sf
+axisDrawStyle} can be managed either interactively in the
+GUI (by selecting the frame, right clicking and choosing {\sf Edit
+properties ...}), or in code, using the following methods:
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.Frame.getAxisLength()}%
+{double getAxisLength()}%
+{Returns the axis length.}%
+%
+\methodentry
+{\mech.Frame.setAxisLength(double)}%
+{void setAxisLength (double len)}%
+{Sets the axis length.}%
+%
+\methodentry
+{\mech.Frame.getAxisDrawStyle()}%
+{AxisDrawStyle getAxisDrawStyle()}%
+{Returns the axis draw style.}%
+%
+\methodentry
+{\mech.Frame.setAxisDrawStyle(AxisDrawStyle)}%
+{void setAxisDrawStyle (AxisDrawStyle style)}%
+{Sets the axis draw style.}%
+%
+\midline
+\end{methodtable}
+
+The default value of {\sf axisLength} is 0, so that a pure frame is
+not visible unless {\sf axisLength} is set to a positive value. Frame
+subclasses such as {\tt RigidBody} usually provide additional rendering,
+such as surface meshes (Section \ref{rigidBodyRendering:sec}), but can
+still draw their axes in the same way.
+
+\subsection{Rigid bodies}
+\label{RigidBodies:sec}
 
 Rigid bodies are implemented in ArtiSynth by the class
 \javaclass[artisynth.core.mechmodels]{RigidBody}, which is a dynamic
@@ -905,58 +1314,15 @@ constructor, and then set the mesh and inertia properties explicitly:
 
 \subsection{Pose and velocity}
 
-A body's pose can be set and
-queried using the methods
-% method table
-\begin{lstlisting}[]
-  setPose (RigidTransform3d T);   // sets the pose to T
-  getPose (RigidTransform3d T);   // gets the current pose in T
-  RigidTransform3d getPose();     // returns the current pose (read-only)
-\end{lstlisting}
-%
-These use a \javaclass[maspack.matrix]{RigidTransform3d} (Section
-\ref{RigidTransform3d:sec}) to describe the pose. Body poses are
-described in world coordinates and specify the transform from body to
-world coordinates. In particular, the pose for a body A specifies
-the rigid transform $\T_{AW}$.
-
-Rigid bodies also expose the translational and rotational components of
-their pose via the properties {\tt position} and {\tt orientation},
-which can be queried and set independently using the methods
-% method table
-\begin{lstlisting}[]
-  setPosition (Point3d p);       // sets the position to p
-  getPosition (Point3d p);       // gets the current position in p
-  Point3d getPosition();         // returns the current position (read-only)
-
-  setOrientation (AxisAngle a);  // sets the orientation to a
-  getOrientation (AxisAngle a);  // gets the current orientation in a
-  AxisAngle getOrientation();    // returns the current orientation (read-only)
-\end{lstlisting}
-%
-
-The velocity of a rigid body is described using a
-\javaclass[maspack.spatialmotion]{Twist} (Section
-\ref{SpatialVectors:sec}), which contains both the translational and
-rotational velocities. The following methods
-set and query the spatial velocity as described with respect to world
-coordinates:
-% method table
-\begin{lstlisting}[]
-  setVelocity (Twist v);         // sets the spatial velocity to v
-  getVelocity (Twist v);         // gets the current spatial velocity in v
-  Twist getVelocity();           // returns current spatial velocity (read-only)
-\end{lstlisting}
-%
-
-During simulation, unless a rigid body has been set to be {\it
-parametric} (Section \ref{ParametricAndAttached:sec}), its pose and
-velocity are updated in response to forces, so setting the pose or
-velocity generally makes sense only for setting initial conditions.
-On the other hand, if a rigid body is parametric, then it is possible
-to control its pose during the simulation, but in that case it is
-better to set its {\it target pose} and/or {\it target velocity}, as
-described in Section \ref{ControllerImplementation:sec}.
+Since {\tt RigidBody} is a subclass of {\tt Frame}, its pose and velocity
+are described and accessed using the {\tt Frame} methods described in
+Section \ref{Frames:sec}, such as {\tt getPose()}, {\tt setPose()}, {\tt
+getVelocity()} and {\tt setVelocity()}. The pose of a rigid body A gives
+the transform $\T_{AW}$ from body to world coordinates. As with other
+frames, the pose and velocity of a rigid body are normally updated by the
+simulation, so setting them generally makes sense only for initial
+conditions, unless the body is parametric (Section
+\ref{ParametricAndAttached:sec}).
 
 \subsection{Inertia and the surface mesh}
 \label{rigidBodyInertia:sec}
@@ -1266,6 +1632,18 @@ sides should be drawn, with the options being {\tt FRONT}, {\tt BACK},
 {\tt FRONT\_AND\_BACK}, and {\tt NONE}.  The default value is {\tt
 FRONT}.
 
+\item {\sf edgeColor}: A value of type {\tt java.awt.Color} giving the
+color used to draw mesh edges when {\sf drawEdges} is {\tt true}, and
+also the color of polyline meshes (Section
+\ref{MeshComponentRendering:sec}). The default value is {\tt null},
+meaning that it is not set and {\sf lineColor} is used instead.
+
+\item {\sf lineColor}: A value of type {\tt java.awt.Color} giving the
+color used for lines. For meshes, this is used to draw mesh edges and
+polyline meshes when {\sf edgeColor} is not set, as well as mesh
+normals (Section \ref{MeshComponentRendering:sec}). The default value
+is {\tt GRAY}.
+
 \item {\sf drawEdges}: A boolean indicating whether the mesh edges
 should also be drawn, using either the {\sf edgeColor} rendering
 property, or the {\sf lineColor} property if {\sf edgeColor} is not
@@ -1349,66 +1727,6 @@ the {\sf faceColor} render property in the {\tt MechModel} will
 automatically set the face color for all subcomponents which have not
 explicitly set {\sf faceColor}. More details on render properties are
 given in Section \ref{RenderProperties:sec}.
-
-\begin{figure}[h]
-\begin{center}
-\begin{tabular}{cc}
- \iflatexml
-   \includegraphics[]{images/hipBodyLineAxes}&
-   \includegraphics[]{images/hipBodyArrowAxes}\\
- \else
-   \includegraphics[width=2.5in]{images/hipBodyLineAxes}&
-   \includegraphics[width=2.5in]{images/hipBodyArrowAxes}\\
- \fi
-\end{tabular}
-\end{center}
-\caption{Rigid body axes rendered with {\sf axisDrawStyle}
-set to {\tt LINE} (left) and {\tt ARROW} (right).}
-\label{AxisRendering:fig}
-\end{figure}
-
-In addition to mesh rendering, it is often useful to draw a rigid
-body's coordinate frame, which can be done using its {\sf axisLength}
-and {\sf axisDrawStyle} properties. Setting {\sf axisLength} to a
-positive value will cause the body's three coordinate axes to be
-drawn, with the indicated length, with the $x$, $y$ and $z$ axes
-colored red, green, and blue, respectively. The {\tt axisDrawStyle}
-property controls how the axes are rendered (Figure
-\ref{AxisRendering:fig}). It has the type
-\javaclass[maspack.render]{Renderer\$AxisDrawStyle}, and can
-be set to the following values:
-%
-\begin{description}
-
-\item[OFF]\mbox{}
-
-Axes are not rendered.
-
-\item[LINE]\mbox{}
-
-Axes are rendered as simple red-green-blue lines,
-with a width given by the joint's {\sf lineWidth} rendering property.
-
-\item[ARROW]\mbox{}
-
-Axes are rendered as solid red-green-blue arrows.
-
-\end{description}
-%
-
-As with the rendering properties, the {\sf axisLength} and {\sf
-axisDrawStyle} properties can be managed either interactively in the
-GUI (by selecting the body, right clicking and choosing {\sf Edit
-properties ...}), or in code, using the following methods:
-% method table
-\begin{lstlisting}[]
-  double getAxisLength()
-  void setAxisLength (double len)
-
-  AxisDrawStyle getAxisDrawStyle()
-  void setAxisDrawStyle (AxisDrawStyle style)
-\end{lstlisting}
-%
 
 \subsection{Multiple meshes}
 \label{rigidBodyMultipleMeshes:sec}
@@ -1832,12 +2150,96 @@ factory method, set its pose, and then adds it to a {\tt MechModel}:
 \end{lstlisting}
 %
 
-Rendering of mesh bodies is controlled using the same properties
-described in Section \ref{rigidBodyRendering:sec} for rigid bodies,
-including the {\sf renderProps} subproperties {\sf faceColor}, {\sf
-shading}, {\sf alpha}, {\sf faceStyle}, and {\sf drawEdges}, and the
-properties {\sf axisLength} and {\sf axisDrawStyle} for displaying a
-body's coordinate frame.
+\subsection{Rendering mesh components}
+\label{MeshComponentRendering:sec}
+
+Mesh components are rendered by drawing their meshes, using render
+properties that are set in the same way as for rigid bodies (Section
+\ref{rigidBodyRendering:sec}): either interactively in the GUI, by
+selecting the component, right clicking, and choosing {\sf Edit render
+props ...}, or in code using static {\tt RenderProps.setXXX()}
+methods. As with other components, render property values not
+explicitly set in a mesh component are inherited from its ancestors;
+for example, a \javaclass[\mech]{RigidMeshComp} will inherit the
+render properties of its rigid body. More details on render properties
+are given in Section \ref{RenderProperties:sec}.
+
+The properties that are most relevant depend on the mesh type:
+
+\begin{description}
+
+\item[Polygonal meshes]\mbox{}
+
+These are drawn using the face rendering properties described in
+Section \ref{rigidBodyRendering:sec}, including {\sf faceColor}, {\sf
+shading}, {\sf alpha}, {\sf faceStyle}, {\sf drawEdges}, {\sf
+edgeColor} and {\sf edgeWidth}.
+
+\item[Polyline meshes]\mbox{}
+
+These are drawn using the line rendering properties. The line color is
+given by {\sf edgeColor}, or by {\sf lineColor} if {\sf edgeColor} is
+not set. The {\sf lineStyle} property (of type
+\javaclass[maspack.render]{Renderer\$LineStyle}) determines whether
+lines are drawn as simple pixel-based lines, with a width given by
+{\sf lineWidth}, or as solid cylinders, spindles, or arrows, with a
+radius given by {\sf lineRadius}.
+
+\item[Point meshes]\mbox{}
+
+These are drawn using the point rendering properties, including {\sf
+pointColor} and {\sf pointStyle} (of type
+\javaclass[maspack.render]{Renderer\$PointStyle}), which determines
+whether points are drawn as simple pixel-based points, with a size
+given by {\sf pointSize}, or as solid spheres or cubes, with a radius
+given by {\sf pointRadius}.
+
+\end{description}
+
+For example, the following code fragment renders a polyline mesh body
+as solid red cylinders:
+%
+\begin{lstlisting}[]
+  FixedMeshBody lineBody;
+  ...
+  RenderProps.setLineStyle (lineBody, LineStyle.CYLINDER);
+  RenderProps.setLineRadius (lineBody, 0.01);
+  RenderProps.setLineColor (lineBody, Color.RED);
+\end{lstlisting}
+%
+
+Mesh components also provide a {\sf normalRenderLen} property that
+allows a mesh's normals (as returned by its {\tt getNormals()} method)
+to be drawn as line segments extending from the mesh vertices. If
+{\sf normalRenderLen} is positive, it gives the length of the
+segments directly; if it is negative, the length is computed by
+multiplying its absolute value by the mesh's radius (half the
+diagonal of its bounding box). A value of 0, which is the default,
+disables normal rendering. Normals are drawn using the {\sf lineColor}
+and {\sf lineStyle} render properties. For solid line styles, the
+line radius is not taken from {\sf lineRadius}, but is instead
+computed as a fixed fraction of the segment length, in the same way
+that the radius of coordinate axes is determined when {\sf
+axisDrawStyle} is set to {\tt ARROW}. The {\sf normalRenderLen}
+property can be set interactively in the GUI (by selecting the
+component, right clicking and choosing {\sf Edit properties ...}), or
+in code, using the following methods:
+% method table
+\begin{lstlisting}[]
+  double getNormalRenderLen()
+  void setNormalRenderLen (double len)
+\end{lstlisting}
+%
+For example, to draw the normals of a mesh body with a length equal to
+one tenth of the mesh radius:
+%
+\begin{lstlisting}[]
+  FixedMeshBody mbody;
+  ...
+  mbody.setNormalRenderLen (-0.1);
+  RenderProps.setLineColor (mbody, Color.GREEN);
+\end{lstlisting}
+%
 
 \subsection{Example: adding mesh bodies to MechModel}
 \label{FixedMeshesExample:sec}
@@ -5102,6 +5504,7 @@ application should set the spring's {\sf useTransformDC} property to {\tt false}
 \end{sideblock}
 
 \subsection{Frame materials}
+\label{FrameMaterials:sec}
 
 The restoring forces (\ref{ftauC:eqn}) generated in a frame spring
 depend on the {\it frame material} associated with the spring. Frame
@@ -5201,7 +5604,9 @@ rotations. The coupling is associated with the non-commutativity of rotations an
 the fact that the x-y-z angles have a singularity when the y rotation
 approaches $\pm \pi/2$. This appears as the division by $c_y$ in
 (\ref{rotForceCoupling:eqn}), and so care should be taken to avoid such
-orientations.
+orientations. The angles used in the most recent force computation
+can be monitored, in degrees, using the read-only property
+{\sf rotaryXyzAngles}.
 
 The parameters controlling the behavior of {\tt PowerFrameMaterial} can be set
 independently for each of the six translational and rotational displacements,
@@ -5252,6 +5657,19 @@ behaves as if it has a small deadband, even with $b_l = b_u = 0$.
 
 An important application of {\tt PowerFrameMaterial} is creating one-sided
 force behaviors by setting $b_l$ or $b_u$ to sufficiently low or high values.
+If $b_l > b_u$, the band is empty and is collapsed to the midpoint
+$(b_l + b_u)/2$, so that $b_l$ and $b_u$ in (\ref{powerDeadbands:eqn})
+are both replaced by this value.
+
+The translational deadband limits $\b_{lt}$ and $\b_{ut}$ define a box
+with limits $[x_l, x_u]$, $[y_l, y_u]$, $[z_l, z_u]$ for the components of
+the translational displacement $\x_{DC}$, computed with respect to frame C
+when {\sf useTransformDC} is {\tt true} and frame D when it is {\tt false}.
+Translational deadbands with other shapes, such as cylinders or spheres,
+can be created using a {\tt PointRegionForce} (Section
+\ref{ConfiningPoints:sec}) acting on a marker attached to one body, with
+a confinement region (Section \ref{ConfinementRegions:sec}) attached to
+the other.
 
 \subsection{Creating frame springs}
 \label{CreatingFrameSprings:sec}
@@ -5296,6 +5714,69 @@ restoring forces to help keep the joint within prescribed bounds.
 As with joints, a frame spring can be connected to only a single body,
 by specifying {\tt frameB} as {\tt null}. Frame B is then taken to be
 the world coordinate frame W.
+
+\subsection{Frame spring properties}
+\label{FrameSpringProperties:sec}
+
+The behavior and rendering of a frame spring are controlled by the
+following properties:
+
+\begin{description}
+
+\item[enabled]\mbox{}
+
+A boolean property which, if {\tt false}, disables the spring so that
+it produces no forces. The default value is {\tt true}.
+
+\item[material]\mbox{}
+
+The frame material (Section \ref{FrameMaterials:sec}) that
+determines the restoring forces. When set
+in code, the material is copied, so subsequent changes should be made
+to the material returned by {\tt getMaterial()}. The default is a
+\javaclass[artisynth.core.materials]{RotAxisFrameMaterial} with zero
+stiffness and damping.
+
+\item[useTransformDC]\mbox{}
+
+A boolean property which, if {\tt true}, causes the restoring forces
+to be computed from $\T_{DC}$ and $\hat\v_{DC}$ as described by
+(\ref{ftauC:eqn}), and if {\tt false}, causes them to be computed from
+$\T_{CD}$ and $\hat\v_{CD}$ as described by (\ref{ftauD:eqn})
+(Section \ref{FrameSpringCoordinateFrames:sec}).  The default value is
+{\tt true}.
+
+\item[axisLength]\mbox{}
+
+A {\tt double} property giving the length used to render the C and D
+coordinate frame axes. The axes are drawn only if this value is
+greater than 0. The default value is 0.
+
+\item[drawFrameD]\mbox{}
+
+A property of type
+\javaclass[maspack.render]{Renderer\$AxisDrawStyle} (Section
+\ref{rigidBodyRendering:sec}) that controls how the axes of frame D are
+drawn: {\tt OFF} (not drawn), {\tt LINE} (drawn as lines), or {\tt
+ARROW} (drawn as solid arrows). The default value is {\tt LINE}.
+
+\item[drawFrameC]\mbox{}
+
+A property of type
+\javaclass[maspack.render]{Renderer\$AxisDrawStyle} that controls how
+the axes of frame C are drawn, as for {\sf drawFrameD}. The default
+value is {\tt LINE}. If the axes of both frames are drawn, the tips of
+the frame C axes are marked with colored points to distinguish them
+from those of frame D.
+
+\end{description}
+
+As with all properties, these can be set either in the GUI, or in code
+using the spring's methods {\tt isEnabled()}, {\tt setEnabled(enable)},
+{\tt getMaterial()}, {\tt setMaterial(mat)}, {\tt getUseTransformDC()},
+{\tt setUseTransformDC(enable)}, {\tt getAxisLength()}, {\tt
+setAxisLength(len)}, {\tt getDrawFrameD()}, {\tt setDrawFrameD(style)},
+{\tt getDrawFrameC()}, and {\tt setDrawFrameC(style)}.
 
 \subsection{Example: two bodies connected by a frame spring}
 \label{LumbarFrameSpring:sec}
@@ -5379,13 +5860,15 @@ The frame spring is created and added at lines 54-59, using the
 methods described in Section \ref{CreatingFrameSprings:sec}, with
 frame D set to the (initial) pose of {\tt lumbar1}.
 
-Render properties are set starting at line 62. By default, a frame
-spring renders as a pair of red, green, blue coordinate axes showing
-frames C and D, along with a line connecting them. The line width and
-the color of the connecting line are controlled by the line render
+Render properties are set starting at line 62. A frame spring renders
+as a line connecting the origins of frames C and D, along with, if its
+{\sf axisLength} property is greater than 0, a pair of red, green,
+blue coordinate axes showing the two frames
+(Section \ref{FrameSpringProperties:sec}). The line width and the
+color of the connecting line are controlled by the line render
 properties {\tt lineWidth} and {\tt lineColor}, while the length of
-the coordinate axes is controlled by the special frame spring property
-{\tt axisLength}.
+the coordinate axes is controlled by {\sf axisLength}, which has a
+default value of 0.
 
 To run this example in ArtiSynth, select {\sf All demos > tutorial >
 LumbarFrameSpring} from the {\sf Models} menu. The model should load
@@ -5405,8 +5888,9 @@ axial springs of Section \ref{ParticlesAndSprings:sec} and the frame springs of
 Section \ref{FrameSprings:sec}, are subclasses of
 \javaclass[\mech]{ForceComponent}. Other force effector
 types include
-\javaclass[\mech]{PointPlaneForce} and
-\javaclass[\mech]{PointMeshForce}, described in this section.
+\javaclass[\mech]{PointPlaneForce},
+\javaclass[\mech]{PointMeshForce} and
+\javaclass[\mech]{PointRegionForce}, described in this section.
 
 \subsection{Forces between points and planes or meshes}
 
@@ -5730,6 +6214,612 @@ insufficiently small time steps, or too small a stiffness, may cause objects to
 pass through each other. Insufficient damping may also result
 in excessive bouncing.
 \end{sideblock}
+
+\subsection{Confining points to regions}
+\label{ConfiningPoints:sec}
+
+It is sometimes useful to confine points within, or exclude them from, a
+volumetric region of space, using forces that act only when a point crosses
+the region's boundary. This can be done using a
+\javaclass[\mech]{PointRegionForce}, which applies forces to one or more points
+based on their location with respect to a {\it confinement region}, defined
+by a subclass of \javaclass[\mech]{ConfinementRegion}. The regions currently
+available are boxes, cylinders, spheres and ellipsoids, as described in
+Section \ref{ConfinementRegions:sec}. As with the components of the previous
+sections, the points may be particles, FEM nodes, or point-based markers.
+
+{\tt ConfinementRegion} is a subclass of \javaclass[\mech]{Frame}, and
+the region's geometry is defined with respect to the frame's local
+coordinate system. Regions are parametric
+(Section \ref{ParametricAndAttached:sec}); their {\tt isDynamic()}
+method always returns false. They may be positioned in space by
+setting their pose (Section \ref{Frames:sec}), or they may be attached to another
+frame (such as a rigid body) so that they move with it
+(Section \ref{sec:mech:frameattachments}). The standard way to add
+them to a {\tt MechModel} is to place them in the model's {\tt frames}
+container using {\tt addFrame()}, and they may be attached to another
+frame using {\tt attachFrame()}
+(Section \ref{sec:mech:frameattachments}):
+%
+\begin{lstlisting}[]
+  SphereRegion region = new SphereRegion ("region", /*radius=*/0.5);
+  region.setPose (TRW);  // set the region pose, if necessary
+  mech.addFrame (region);
+  mech.attachFrame (region, body); // optional: attach region to body
+\end{lstlisting}
+%
+
+To enable a region to constrain one or more points, a {\tt
+PointRegionForce} component is created for the region and the points
+are added to it. Other dynamic properties (such as stiffness or
+damping) are set and the force component is added to the {\tt
+MechModel}, the standard location being the model's {\tt
+forceEffectors} list via {\tt addForceEffector()}:
+%
+\begin{lstlisting}[]
+  PointRegionForce rforce = new PointRegionForce ("rforce", region);
+  rforce.addPoint (pnt);
+  rforce.setStiffness (1000);
+  mech.addForceEffector (rforce);
+\end{lstlisting}
+%
+
+Forces are applied to the points depending on their location relative
+to the region and the setting of the force component's {\sf side}
+property, which is an enumerated type
+\javaclass[\mech]{PointRegionForce\$Side} with the following values:
+%
+\begin{center}
+\begin{tabular}{|l|p{4.5in}|}
+\hline
+{\tt INSIDE} & Points are kept inside the region; the force is active
+only when a point is outside. \\
+{\tt OUTSIDE} & Points are kept outside the region; the force is active
+only when a point is inside. \\
+{\tt SURFACE} & Points are kept on the region's boundary; the force is
+always active. \\
+\hline
+\end{tabular}
+\end{center}
+%
+{\tt INSIDE} is the default, while {\tt OUTSIDE} allows a region to act as
+an obstacle.
+
+When active, the force is computed using the displacement $\d \equiv \q -
+\c$, where $\q$ is the point's position and $\c$ is the nearest point on the
+region's boundary. $\d$ is normalized to determine an effective boundary
+normal vector $\n$, such that $\d = d \n$ with $d \equiv ||\d||$.
+The force acting on the point is then
+%
+\begin{equation}
+\f = - K d^{p} \n - D (\v^T \n) \n,
+\label{PointRegionForce:eqn}
+\end{equation}
+%
+where $K$ is a stiffness constant, $p \ge 1$ is an exponent, $D$ is a damping
+constant, and $\v$ is the
+velocity of the point relative to the region. An exponent of 1 gives a linear
+force, while larger exponents give forces that increase more smoothly as the
+point moves away from the boundary. An equal and opposite force is applied to
+the region's frame, so that if the region is attached to another body, the
+reaction is transmitted to that body.
+
+\begin{sideblock}
+If a region is non-convex, there are surfaces within it on which the nearest
+boundary point is not unique, and the force direction may change
+discontinuously as a point crosses them. This also occurs inside convex
+regions when {\sf side} is set to {\tt OUTSIDE} or {\tt SURFACE}. It is
+generally not a problem if points remain close to the boundary.
+\end{sideblock}
+
+{\tt PointRegionForce} may be created with the following constructors:
+%
+\begin{methodtable}{0.65}{0.35}
+\midline
+%
+\methodentry
+{\mech.PointRegionForce.PointRegionForce(String,ConfinementRegion)}%
+{PointRegionForce (String name, ConfinementRegion region)}%
+{Named force with no points.}%
+%
+\methodentry
+{\mech.PointRegionForce.PointRegionForce(String,Point,ConfinementRegion)}%
+{PointRegionForce (String name, Point p, ConfinementRegion region)}%
+{Named force for point {\tt p}.}%
+%
+\methodentry
+{\mech.PointRegionForce.PointRegionForce(ConfinementRegion)}%
+{PointRegionForce (ConfinementRegion region)}%
+{Unnamed force with no points.}%
+%
+\methodentry
+{\mech.PointRegionForce.PointRegionForce(Point,ConfinementRegion)}%
+{PointRegionForce (Point p, ConfinementRegion region)}%
+{Unnamed force for point {\tt p}.}%
+%
+\midline
+\end{methodtable}
+%
+and its points can be managed using the following methods:
+%
+\begin{methodtable}{0.65}{0.35}
+\midline
+%
+\methodentry
+{\mech.PointRegionForce.addPoint(Point)}%
+{void addPoint (Point p)}%
+{Adds point {\tt p}.}%
+%
+\methodentry
+{\mech.PointRegionForce.removePoint(Point)}%
+{boolean removePoint (Point p)}%
+{Removes point {\tt p}.}%
+%
+\methodentry
+{\mech.PointRegionForce.clearAllPoints()}%
+{void clearAllPoints()}%
+{Removes all points.}%
+%
+\methodentry
+{\mech.PointRegionForce.numPoints()}%
+{int numPoints()}%
+{Returns the number of points.}%
+%
+\methodentry
+{\mech.PointRegionForce.getPoint(int)}%
+{Point getPoint (int idx)}%
+{Returns the idx-th point.}%
+%
+\midline
+\end{methodtable}
+%
+
+The behavior of {\tt PointRegionForce} is controlled by the following
+properties:
+%
+\begin{center}
+\begin{tabular}{|l|l|l|l|} \hline
+ & Property & Description & Default \\
+\hline
+$K$ & {\sf stiffness} & stiffness constant & 1.0 \\
+$D$ & {\sf damping} & damping constant & 0.0 \\
+$p$ & {\sf exponent} & force exponent ($\ge 1$) & 1.0 \\
+ & {\sf side} & where the points are to be kept & {\tt INSIDE} \\
+ & {\sf enabled} & if {\tt false}, no forces are generated & {\tt true} \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{sideblock}
+A {\tt PointRegionForce} acting on a marker attached to one body, with the
+region attached to another, provides a translational ``deadband'' between
+the bodies, similar to that provided by a {\tt PowerFrameMaterial}
+(Section \ref{PowerFrameMaterial:sec}), but with a boundary that can be
+any of the shapes described in Section \ref{ConfinementRegions:sec}.
+\end{sideblock}
+
+\subsubsection{Choosing stiffness and damping}
+\label{RegionStiffnessDamping:sec}
+
+Since {\tt PointRegionForce} is a penalty method, points will penetrate
+the region boundary by an amount that depends on the applied load and the
+stiffness $K$. For a linear force ($p = 1$), a static load $F$ acting on a
+point produces a penetration of $F/K$, and so $K$ can be chosen as
+%
+\begin{equation*}
+K \approx F_{max} / d_{max},
+\end{equation*}
+%
+where $F_{max}$ is the largest expected load on a point and $d_{max}$ is the
+largest acceptable penetration. In dynamic simulations, the actual
+penetration is usually larger than this, since a point moving with velocity
+$\v$ may travel a distance of up to $||\v|| h$ past the boundary within a
+single time step $h$ before the force takes effect. Large stiffness values
+do not generally cause instability with the default {\tt
+ConstrainedBackwardEuler} integrator, since {\tt PointRegionForce} supplies
+its force Jacobians to ArtiSynth's implicit integrators, but they can cause
+points to rebound from the boundary, and so should be accompanied by
+sufficient damping. The {\tt Trapezoidal} integrator, which does not damp
+high frequency motion, is less forgiving, and may require a smaller
+stiffness or step size, while explicit integrators require values of $K$ and $D$ small enough
+that both $h \sqrt{K/m}$ and $h D/m$ are well below 1, where $m$ is the
+effective mass described below.
+
+A reasonable starting value for the damping $D$ is the critical damping
+value for the stiffness $K$,
+%
+\begin{equation*}
+D \approx 2 \sqrt{K m},
+\end{equation*}
+%
+where $m$ is the effective mass acting on the point. For markers on a rigid
+body, $m$ can be estimated as the body's mass divided by the number of
+confined markers. In the example of
+Section \ref{CylinderRegionWithLinkage:sec}, the distal link has a mass of
+about 2.5 kg, divided between two markers, so that $K = 10^5$ gives $D
+\approx 700$. Smaller values of $D$ give more
+bounce, while much larger values make the boundary feel ``sticky'' to
+points moving away from it.
+
+Exponents $p > 1$ produce forces that increase more gradually as points
+cross the boundary, with both the force and its derivative being zero at
+the boundary. This can reduce chattering for points that move in and out of
+contact, at the cost of allowing more penetration under small loads. The
+effective stiffness at a penetration distance $d$ is $p K d^{p-1}$, and it is
+this value that should be used in place of $K$ when choosing $D$. Note also
+that for $p > 1$, $K$ has units of force divided by distance to the power
+$p$, so that its value depends strongly on the units of distance.
+
+\subsection{Confinement regions}
+\label{ConfinementRegions:sec}
+
+The confinement regions currently available are
+\javaclass[\mech]{BoxRegion}, \javaclass[\mech]{CylinderRegion},
+\javaclass[\mech]{SphereRegion} and \javaclass[\mech]{EllipsoidRegion}.
+Except for {\tt EllipsoidRegion}, each is specified by giving lower and
+upper limits for each of the coordinates of an associated coordinate system:
+$(x, y, z)$ for {\tt BoxRegion}, $(r, \theta, z)$ for {\tt CylinderRegion},
+and $(r, \theta, \phi)$ for {\tt SphereRegion}. All coordinates are defined
+with respect to the region's local frame.
+
+Each pair of limits is controlled using an associated {\sf range}
+property whose value is of
+type \javaclass[maspack.util]{DoubleInterval}, and which can be set in
+code using either one or two-argument setters, as in
+%
+\begin{lstlisting}[]
+  box.setXRange (new DoubleInterval (-1, 1));
+  box.setXRange (-1, 1);
+
+  DoubleInterval xrange = box.getXRange();
+\end{lstlisting}
+%
+Distance limits may be infinite, so that the region is open in the
+corresponding direction; in code, these can be specified using {\tt
+Double.NEGATIVE\_INFINITY} and {\tt Double.POSITIVE\_INFINITY}.
+As with all properties, ranges can also be set interactively in
+the GUI, where infinite values can be entered as {\tt -inf} and {\tt
+inf}. Angular limits are specified in degrees.
+
+If a region has no finite boundary at all (e.g., a box whose limits are all
+infinite), the nearest boundary point does not exist and no force is
+generated.
+
+When a region is scaled using {\tt transformGeometry()}, or interactively
+using the scaling dragger in the GUI, the scaling is restricted so that it is
+consistent with the region's geometry: independent scaling along the local
+$x$, $y$ and $z$ axes for {\tt BoxRegion} and {\tt EllipsoidRegion}, uniform
+scaling in the $x$-$y$ plane plus independent scaling along $z$ for {\tt
+CylinderRegion}, and uniform scaling for {\tt SphereRegion}. Angular limits
+are not changed by scaling.
+
+\subsubsection{Box region}
+
+\begin{figure}[ht]
+\begin{center}
+\iflatexml
+ \includegraphics[]{images/BoxRegion}
+\else
+ \includegraphics[width=2.2in]{images/BoxRegion}
+\fi
+\end{center}
+\caption{A {\tt BoxRegion}, with $x$, $y$, $z$ limits of $[-1, 1]$, $[-1,
+1]$, $[-0.5, 0.5]$. Hidden edges are shown dashed.}
+\label{BoxRegion:fig}
+\end{figure}
+
+A \javaclass[\mech]{BoxRegion} is a rectangular box defined by lower and
+upper limits on the $x$, $y$ and $z$ coordinates (Figure
+\ref{BoxRegion:fig}). It can be created with the constructors
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.BoxRegion.BoxRegion(String,double,double,double)}%
+{BoxRegion (String name, double wx, double wy, double wz)}%
+{Box with widths {\tt wx}, {\tt wy}, {\tt wz}.}%
+%
+\methodentry
+{\mech.BoxRegion.BoxRegion(double,double,double)}%
+{BoxRegion (double wx, double wy, double wz)}%
+{Unnamed version.}%
+%
+\midline
+\end{methodtable}
+%
+which create a box centered on the frame origin. The limits can then be
+changed using the following properties:
+%
+\begin{center}
+\begin{tabular}{|l|l|l|} \hline
+Property & Description & Default \\
+\hline
+{\sf xRange} & limits for the $x$ coordinate & $[-0.5, 0.5]$ \\
+{\sf yRange} & limits for the $y$ coordinate & $[-0.5, 0.5]$ \\
+{\sf zRange} & limits for the $z$ coordinate & $[-0.5, 0.5]$ \\
+\hline
+\end{tabular}
+\end{center}
+%
+Setting both limits of one coordinate to infinity produces a slab bounded by
+two parallel planes, while setting one limit only produces a half-open box.
+
+\subsubsection{Cylinder region}
+
+\begin{figure}[ht]
+\begin{center}
+\iflatexml
+ \includegraphics[]{images/CylinderRegion}
+\else
+ \includegraphics[width=1.6in]{images/CylinderRegion}
+\fi
+\end{center}
+\caption{A {\tt CylinderRegion}, with $r$, $\theta$, $z$ limits of $[0.5,
+1]$, $[-90, 90]$, $[-1, 1]$. Hidden edges are shown dashed.}
+\label{CylinderRegion:fig}
+\end{figure}
+
+A \javaclass[\mech]{CylinderRegion} is defined by limits on the cylindrical
+coordinates $(r, \theta, z)$, where $r = \sqrt{x^2 + y^2}$ is the distance
+from the $z$ axis and $\theta$ is the azimuth angle about $z$, measured from
+the $x$ axis (Figure \ref{CylinderRegion:fig}). It can be created with the
+constructors
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.CylinderRegion.CylinderRegion(String,double,double)}%
+{CylinderRegion (String name, double r, double h)}%
+{Cylinder with radius {\tt r}, height {\tt h}.}%
+%
+\methodentry
+{\mech.CylinderRegion.CylinderRegion(double,double)}%
+{CylinderRegion (double r, double h)}%
+{Unnamed version.}%
+%
+\midline
+\end{methodtable}
+%
+which create a solid cylinder centered on the frame origin. The limits can
+then be changed using the following properties:
+%
+\begin{center}
+\begin{tabular}{|l|l|l|} \hline
+Property & Description & Default \\
+\hline
+{\sf radiusRange} & limits for the radius $r$ & $[0, 0.5]$ \\
+{\sf thetaRange} & limits for the azimuth angle $\theta$ (degrees)
+ & $[-180, 180]$ \\
+{\sf zRange} & limits for the $z$ coordinate & $[-0.5, 0.5]$ \\
+\hline
+\end{tabular}
+\end{center}
+%
+A lower radius limit greater than 0 produces a hollow cylinder, and the upper
+radius limit may be infinite. If the range of $\theta$ is less than 360
+degrees, the region is a wedge bounded by two half-planes that meet at the
+$z$ axis. Negative radius limits are clipped to 0.
+
+\subsubsection{Sphere region}
+
+\begin{figure}[ht]
+\begin{center}
+\iflatexml
+ \includegraphics[]{images/SphereRegion}
+\else
+ \includegraphics[width=2.0in]{images/SphereRegion}
+\fi
+\end{center}
+\caption{A {\tt SphereRegion}, with $r$, $\theta$, $\phi$ limits of $[0.5,
+1]$, $[-180, 180]$, $[0, 90]$. Hidden edges are shown dashed.}
+\label{SphereRegion:fig}
+\end{figure}
+
+A \javaclass[\mech]{SphereRegion} is defined by limits on the spherical
+coordinates $(r, \theta, \phi)$, where $r$ is the distance from the origin,
+$\theta$ is the azimuth angle about $z$, measured from the $x$ axis, and
+$\phi$ is the polar angle, measured from the $z$ axis (Figure
+\ref{SphereRegion:fig}). It can be created with the constructors
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.SphereRegion.SphereRegion(String,double)}%
+{SphereRegion (String name, double r)}%
+{Sphere with radius {\tt r}.}%
+%
+\methodentry
+{\mech.SphereRegion.SphereRegion(double)}%
+{SphereRegion (double r)}%
+{Unnamed version.}%
+%
+\midline
+\end{methodtable}
+%
+which create a solid sphere centered on the frame origin. The limits can
+then be changed using the following properties:
+%
+\begin{center}
+\begin{tabular}{|l|l|l|} \hline
+Property & Description & Default \\
+\hline
+{\sf radiusRange} & limits for the radius $r$ & $[0, 0.5]$ \\
+{\sf thetaRange} & limits for the azimuth angle $\theta$ (degrees)
+ & $[-180, 180]$ \\
+{\sf phiRange} & limits for the polar angle $\phi$ (degrees)
+ & $[0, 180]$ \\
+\hline
+\end{tabular}
+\end{center}
+%
+As with {\tt CylinderRegion}, a lower radius limit greater than 0 produces a
+hollow region, the upper radius limit may be infinite, and a $\theta$ range of
+less than 360 degrees produces a wedge. Limits on $\phi$ produce conical
+boundaries, with a limit of 90 degrees corresponding to the $x$-$y$ plane.
+Limits on $\phi$ are clipped to the range $[0, 180]$.
+
+\subsubsection{Ellipsoid region}
+
+An \javaclass[\mech]{EllipsoidRegion} is a solid ellipsoid, centered on the
+frame origin, with semi-axis lengths $a$, $b$ and $c$ along the $x$, $y$ and
+$z$ axes. It can be created with the constructors
+%
+\begin{methodtable}{0.6}{0.4}
+\midline
+%
+\methodentry
+{\mech.EllipsoidRegion.EllipsoidRegion(String,double,double,double)}%
+{EllipsoidRegion (String name, double a, double b, double c)}%
+{Ellipsoid with semi-axes {\tt a}, {\tt b}, {\tt c}.}%
+%
+\methodentry
+{\mech.EllipsoidRegion.EllipsoidRegion(double,double,double)}%
+{EllipsoidRegion (double a, double b, double c)}%
+{Unnamed version.}%
+%
+\midline
+\end{methodtable}
+%
+and its semi-axis lengths can be changed using the property
+%
+\begin{center}
+\begin{tabular}{|l|l|l|} \hline
+Property & Description & Default \\
+\hline
+{\sf semiAxisLengths} & semi-axis lengths $a$, $b$, $c$ & $(0.5, 0.5, 0.5)$ \\
+\hline
+\end{tabular}
+\end{center}
+%
+whose values must be positive. Unlike the other regions, nearest boundary
+points for an ellipsoid are computed iteratively.
+
+\subsubsection{Region rendering}
+
+A region is rendered as a mesh of its boundary surfaces, using the
+region's face rendering properties (such as {\sf faceColor}, {\sf alpha} and
+{\sf faceStyle}). By default, {\sf faceStyle} is set to {\tt
+FRONT\_AND\_BACK}, so that inner surfaces are visible when the region is
+viewed from inside or rendered transparently. Since a region is a
+{\tt Frame}, its coordinate axes can also be rendered by setting its {\sf
+axisLength} and {\sf axisDrawStyle} properties (Section \ref{RenderingFrames:sec}).
+
+Boundary surfaces corresponding to infinite limits do not exist and are
+omitted, leaving the rendered mesh open in those directions. For example, a
+{\tt BoxRegion} with an $x$ range of $[-\infty, \infty]$ is rendered without
+the faces perpendicular to $x$, and a {\tt CylinderRegion} with a radius range
+of $[r_{min}, \infty]$ is rendered without an outer cylindrical surface.
+Because unbounded regions cannot be rendered in full, the rendered extent of
+an unbounded coordinate is truncated using a size $s$ given by the
+region's {\sf renderSize} property. An unbounded coordinate range is rendered
+with a width of $s$, centered on the origin if possible, or otherwise
+extending a distance $s/2$ beyond the finite limit. If {\sf renderSize} is
+non-positive (the default), $s$ is determined automatically as twice the
+largest magnitude of the region's finite distance limits, or 1 if there are
+none.
+
+The properties relevant to rendering are summarized below:
+%
+\begin{center}
+\begin{tabular}{|l|p{3.5in}|l|} \hline
+Property & Description & Default \\
+\hline
+{\sf renderSize} & size used to truncate unbounded parts of the region;
+a non-positive value implies automatic sizing & $-1$ \\
+{\sf renderResolution} & number of segments used to render a full circle;
+arcs use a proportional number & 64 \\
+{\sf renderProps} & face properties control how the region's surfaces are
+rendered & \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{Example: regions attached to rigid bodies}
+\label{CylinderRegionWithLinkage:sec}
+
+One use of confinement regions is to stabilize joints that are modeled
+using contact mechanics between articular surfaces. To prevent
+dislocation, such models also require ligaments and restraining
+structures, and confinement regions can help implement or supplement
+the representation of these. Frame springs
+(Section \ref{FrameSprings:sec}) can also be useful in this regard.
+
+\begin{figure}[h]
+\begin{center}
+\iflatexml
+ \includegraphics[]{images/CylinderRegionWithLinkage}
+\else
+ \includegraphics[width=3.75in]{images/CylinderRegionWithLinkage}
+\fi
+\end{center}
+\caption{CylinderRegionWithLinkage model running in ArtiSynth. The
+confinement region (rendered transparently in light green) restrains
+the two markers on the distal link.}
+\label{CylinderRegionWithLinkage:fig}
+\end{figure}
+
+A simple example showing how a confinement region can be attached to
+bodies in a moving linkage is given by
+%
+\begin{verbatim}
+  artisynth.demos.tutorial.CylinderRegionWithLinkage
+\end{verbatim}
+%
+It implements a two-link pendulum in which the joint between the links
+is replaced by a half-cylinder region attached to the first link,
+which confines two markers attached to the second. (No contact surface
+is involved in this example; the region does all the connecting work.)
+
+The {\tt build()} method
+is shown below:
+%
+\lstset{numbers=left}
+\iflatexml
+%% Hack: latexml lstinputlisting doesn't handle firstline correctly
+\lstset{firstnumber={-33}}
+\lstinputlisting[firstline=1,lastline=60]{../../src/artisynth/demos/tutorial/CylinderRegionWithLinkage.java}
+\lstset{firstnumber={1}}
+\else
+\lstinputlisting[firstline=35,lastline=94]{../../src/artisynth/demos/tutorial/CylinderRegionWithLinkage.java}
+\fi
+\lstset{numbers=none}
+%
+A {\tt MechModel} is created (lines 2-4), with {\sf inertialDamping} set to
+1.0 to help damp the motion. The two links, {\tt link0} and {\tt link1}, are
+then created from rounded box meshes, initially lying horizontally along the
+$x$ axis (lines 10-26). {\tt link0} has a rounded proximal end and a flat
+distal end, while {\tt link1} is rounded at both ends. A {\tt HingeJoint}
+connecting {\tt link0} to ground is created at the origin with its axis
+parallel to $y$ (lines 29-33).
+
+Next, a {\tt CylinderRegion} is created with a radius equal to half the
+thickness of {\tt link0} and a height equal to its width (line 37). Its
+{\sf thetaRange} is set to $[-90, 90]$ to make it a half-cylinder, and its
+pose is set so that its $z$ axis is parallel to $y$ and its flat face lies
+against the distal end of {\tt link0} (lines 38-39). The region is then added
+to the {\tt MechModel} and attached to {\tt link0} (lines 40-41), so that it
+moves with it.
+
+A {\tt PointRegionForce} is then created for the region (line 45), and two
+markers are added to it (lines 46-49). These are attached to {\tt link1} at
+its proximal tip and spaced along the hinge axis; using two markers instead of
+one prevents {\tt link1} from rotating freely about the tip. The force uses
+the default {\tt INSIDE} side setting, with a linear stiffness of $10^5$ and
+a damping of 700 (lines 50-51), and is added to the {\tt MechModel} (line
+52). Lastly, render properties are set (lines 55-59), with the region
+rendered semi-transparently in pale green and the markers as dark green
+spheres.
+
+To run this example in ArtiSynth, select {\sf All demos > tutorial >
+CylinderRegionWithLinkage} from the {\sf Models} menu. When run, the
+pendulum falls under gravity, with {\tt link1} swinging relative to {\tt
+link0} as its markers move within the region. Because the markers are free to
+move within the region, the resulting joint has some ``play'', with {\tt
+link1} able to translate by up to the region's radius, and to rotate slightly
+about axes perpendicular to the hinge axis.
 
 \section{Attachments}
 \label{Attachments:sec}
@@ -6067,7 +7157,7 @@ the master frame can be set and queried using
 where {\tt setFrame(frame)} computes $\T_{FM}$ from the attached frame's
 current world pose and the master's world pose. The transform $\T_{FM}$ and
 the world pose $\T_{FW}$ can also be set and queried directly:
-\begin{methodtable}{0.6}{0.4}
+\begin{methodtable}{0.5}{0.5}
 \midline
 %
 \methodentry
@@ -6097,7 +7187,7 @@ Created {\tt FrameAttachedFrame} objects must be added to the {\tt MechModel}.
 One way to do this is to add them to the model's {\tt frames} container, which
 is managed using the {\tt MechModel} methods:
 %
-\begin{methodtable}{0.6}{0.4}
+\begin{methodtable}{0.5}{0.5}
 \midline
 %
 \methodentry
@@ -6155,7 +7245,7 @@ with respect to world coordinates.}%
 %
 The {\tt attachedFrames} container can be accessed and frames removed using
 %
-\begin{methodtable}{0.52}{0.48}
+\begin{methodtable}{0.5}{0.5}
 \midline
 %
 \methodentry

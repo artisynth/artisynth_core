@@ -199,6 +199,17 @@ public class Frame extends DynamicComponentBase
       setPose (X);
    }
 
+   /**
+    * Creates a named frame with a specified pose.
+    *
+    * @param name name of the frame
+    * @param X pose of the frame, in world coordinates
+    */
+   public Frame (String name, RigidTransform3d X) {
+      this (X);
+      setName (name);
+   }
+
    public Wrench getForce() {
       return myForce;
    }

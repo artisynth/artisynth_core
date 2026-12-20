@@ -275,6 +275,10 @@ testState (S, 1.0, 10, "artisynth.demos.test.EquilibriumMuscleTest")
 testState (S, 1.0, 10, "artisynth.demos.test.EquilibriumMuscleTest", "-thelen")
 testState (D, 1.0, 5, "artisynth.demos.tutorial.ControlPanelDemo")
 
+testState (A, 1.0, 5, "artisynth.demos.tutorial.PointMeshForces")
+testState (A, 1.0, 5, "artisynth.demos.tutorial.PointPlaneForces")
+testState (S, 0.5, 5, "artisynth.demos.tutorial.CylinderRegionWithLinkage")
+
 main.maskFocusStealing (False)
 if main.getMainFrame() == None:
    main.quit()

@@ -15,6 +15,7 @@ SOURCES = \
 	mechanicalModelsII.tex \
 	simulationControl.tex \
 	femModels.tex \
+	fields.tex \
 	collisions.tex \
 	muscleWrapping.tex \
 	inverse.tex \

@@ -1,6 +1,5 @@
 package artisynth.core.materials;
 
-import artisynth.core.materials.PowerFrameMaterial.DeadbandBoundary;
 import maspack.matrix.AxisAngle;
 import maspack.matrix.Matrix3d;
 import maspack.matrix.Matrix6d;
@@ -19,8 +18,6 @@ import maspack.util.UnitTest;
  * PowerFrameMaterial.
  */
 public class PowerFrameMaterialTest extends UnitTest {
-
-   static final double TWO_PI = 2*Math.PI;
 
    double rand (double lo, double hi) {
       return RandomGenerator.nextDouble (lo, hi);
@@ -53,9 +50,10 @@ public class PowerFrameMaterialTest extends UnitTest {
    }
 
    /**
-    * Checks that CARTESIAN reproduces the original component-wise behavior.
+    * Checks the translational forces and stiffness against the
+    * component-wise force law.
     */
-   void testCartesian() {
+   void testTranslational() {
       PowerFrameMaterial mat = new PowerFrameMaterial();
       for (int i=0; i<200; i++) {
          Vector3d k = new Vector3d (rand(1,10), rand(1,10), rand(1,10));
@@ -75,215 +73,18 @@ public class PowerFrameMaterialTest extends UnitTest {
                          oldDeadband (p.get(j), lo.get(j), up.get(j)),
                          n.get(j)));
          }
-         checkEquals ("cartesian force", computeForce (mat, p), fchk, 1e-12);
-      }
-   }
-
-   /**
-    * Returns true if q lies within the curvilinear deadband region of mat,
-    * to within tolerance tol.
-    */
-   boolean inRegion (PowerFrameMaterial mat, Vector3d q, double tol) {
-      Vector3d lo = mat.getLowerDeadband();
-      Vector3d up = mat.getUpperDeadband();
-      double rl = Math.max (lo.x, 0);
-      double ru = Math.max (up.x, 0);
-      double aw = up.y - lo.y;
-      double rho = Math.sqrt (q.x*q.x + q.y*q.y);
-      boolean spherical =
-         (mat.getDeadbandBoundary() == DeadbandBoundary.SPHERICAL);
-      double r = spherical ? q.norm() : rho;
-      if (r < rl-tol || r > ru+tol) {
-         return false;
-      }
-      if (spherical) {
-         double phil = Math.min (Math.max (lo.z, 0), Math.PI);
-         double phiu = Math.min (Math.max (up.z, 0), Math.PI);
-         // check angular constraint using the arc distance to the cone
-         double phi = Math.atan2 (rho, q.z);
-         if (r*Math.sin(Math.max(0, phil-phi)) > tol ||
-             r*Math.sin(Math.max(0, phi-phiu)) > tol) {
-            return false;
-         }
-      }
-      else {
-         if (q.z < lo.z-tol || q.z > up.z+tol) {
-            return false;
-         }
-      }
-      if (aw < TWO_PI && rho > tol) {
-         double off = Math.atan2 (q.y, q.x) - lo.y;
-         off -= TWO_PI*Math.floor (off/TWO_PI);
-         if (off > aw) {
-            // distance to nearest wedge boundary
-            double ang = Math.min (off-aw, TWO_PI-off);
-            if (rho*Math.sin(Math.min(ang,Math.PI/2)) > tol) {
-               return false;
-            }
-         }
-      }
-      return true;
-   }
-
-   /**
-    * Brute-force minimum distance from p to a grid of points in the
-    * deadband region.
-    */
-   double gridMinDistance (PowerFrameMaterial mat, Vector3d p, int res) {
-      Vector3d lo = mat.getLowerDeadband();
-      Vector3d up = mat.getUpperDeadband();
-      double rl = Math.max (lo.x, 0);
-      double ru = Math.max (up.x, 0);
-      double tl = lo.y;
-      double tu = Math.min (up.y, lo.y + TWO_PI);
-      boolean spherical =
-         (mat.getDeadbandBoundary() == DeadbandBoundary.SPHERICAL);
-      double cl, cu;
-      if (spherical) {
-         cl = Math.min (Math.max (lo.z, 0), Math.PI);
-         cu = Math.min (Math.max (up.z, 0), Math.PI);
-      }
-      else {
-         cl = lo.z;
-         cu = up.z;
-      }
-      double min = Double.POSITIVE_INFINITY;
-      Vector3d q = new Vector3d();
-      for (int i=0; i<=res; i++) {
-         double r = rl + (ru-rl)*i/(double)res;
-         for (int j=0; j<=res; j++) {
-            double the = tl + (tu-tl)*j/(double)res;
-            for (int k=0; k<=res; k++) {
-               double c = cl + (cu-cl)*k/(double)res;
-               if (spherical) {
-                  q.set (r*Math.sin(c)*Math.cos(the),
-                         r*Math.sin(c)*Math.sin(the),
-                         r*Math.cos(c));
-               }
-               else {
-                  q.set (r*Math.cos(the), r*Math.sin(the), c);
-               }
-               min = Math.min (min, q.distance (p));
-            }
-         }
-      }
-      return min;
-   }
-
-   void setRandomLimits (PowerFrameMaterial mat, boolean spherical) {
-      double r0 = rand (-0.2, 0.5);
-      double r1 = r0 + rand (0, 0.6);
-      if (RandomGenerator.nextInt(0,4) == 0) {
-         r0 = rand (-0.2, 0); // no inner cylinder or sphere
-      }
-      double t0 = rand (-4, 4);
-      double t1 = t0;
-      switch (RandomGenerator.nextInt (0,3)) {
-         case 0: t1 = t0 + rand (0, Math.PI); break; // convex wedge
-         case 1: t1 = t0 + rand (Math.PI, TWO_PI); break; // non-convex
-         case 2: t1 = t0 + 7; break; // full
-         default: break; // half-plane
-      }
-      double c0, c1;
-      if (spherical) {
-         c0 = rand (-0.2, 2.5);
-         c1 = c0 + rand (0, 2.0);
-      }
-      else {
-         c0 = rand (-0.5, 0.3);
-         c1 = c0 + rand (0, 0.6);
-      }
-      mat.setUpperDeadband (r1, t1, c1);
-      mat.setLowerDeadband (r0, t0, c0);
-   }
-
-   /**
-    * Checks, for unit stiffnesses and exponents, that the force equals the
-    * displacement to a point in the deadband region that is no farther
-    * than any point on a brute-force grid.
-    */
-   void testProjection (DeadbandBoundary type) {
-      PowerFrameMaterial mat = new PowerFrameMaterial (1, 1, 0, 1, 0, 0);
-      mat.setDeadbandBoundary (type);
-      boolean spherical = (type == DeadbandBoundary.SPHERICAL);
-      for (int i=0; i<300; i++) {
-         setRandomLimits (mat, spherical);
-         Vector3d p = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
-         Vector3d del = computeForce (mat, p);
-         Vector3d q = new Vector3d();
-         q.sub (p, del);
-         if (!inRegion (mat, q, 1e-10)) {
-            throw new TestException (
-               type+": projected point "+q.toString("%12.8f")+
-               " not in region for p="+p.toString("%12.8f")+
-               "\nlower=" + mat.getLowerDeadband() +
-               " upper=" + mat.getUpperDeadband());
-         }
-         double gmin = gridMinDistance (mat, p, 30);
-         if (del.norm() > gmin + 1e-12) {
-            throw new TestException (
-               type+": distance "+del.norm()+" exceeds grid min "+gmin+
-               " for p="+p.toString("%12.8f")+
-               "\nlower=" + mat.getLowerDeadband() +
-               " upper=" + mat.getUpperDeadband());
-         }
-      }
-   }
-
-   /**
-    * Checks the translational stiffness against numeric differentiation,
-    * using anisotropic stiffnesses and random exponents.
-    */
-   void testStiffness (DeadbandBoundary type) {
-      PowerFrameMaterial mat = new PowerFrameMaterial ();
-      mat.setDeadbandBoundary (type);
-      boolean spherical = (type == DeadbandBoundary.SPHERICAL);
-      double h = 1e-7;
-      // disable stiffness clamping so that exact derivatives can be checked
-      double saveRatio = PowerFrameMaterial.RADIAL_CLAMP_RATIO;
-      PowerFrameMaterial.RADIAL_CLAMP_RATIO = 0;
-      for (int i=0; i<1000; i++) {
-         setRandomLimits (mat, spherical);
-         mat.setStiffness (rand(1,10), rand(1,10), rand(1,10));
-         mat.setExponents (
-            RandomGenerator.nextInt(1,3), RandomGenerator.nextInt(1,3),
-            RandomGenerator.nextInt(1,3));
-         Vector3d p = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
-         // skip points very close to the z axis or origin, where the
-         // stiffness may be singular
-         double rho = Math.sqrt (p.x*p.x + p.y*p.y);
-         if (rho < 0.01 || p.norm() < 0.01) {
-            continue;
-         }
-         Matrix3d J = computeStiffness (mat, p);
-         Matrix3d JN = new Matrix3d();
+         checkEquals ("translational force", computeForce (mat, p), fchk, 1e-12);
+         Matrix3d Jchk = new Matrix3d();
          for (int j=0; j<3; j++) {
-            Vector3d pp = new Vector3d (p);
-            Vector3d pm = new Vector3d (p);
-            pp.set (j, p.get(j)+h);
-            pm.set (j, p.get(j)-h);
-            Vector3d df = computeForce (mat, pp);
-            df.sub (computeForce (mat, pm));
-            df.scale (1/(2*h));
-            JN.setColumn (j, df);
+            double d = oldDeadband (p.get(j), lo.get(j), up.get(j));
+            if (d != 0) {
+               Jchk.set (j, j, k.get(j)*n.get(j)*
+                         Math.pow (Math.abs(d), n.get(j)-1));
+            }
          }
-         double mag = Math.max (1.0, JN.frobeniusNorm());
-         Matrix3d E = new Matrix3d();
-         E.sub (J, JN);
-         double err = E.frobeniusNorm()/mag;
-         if (err > 1e-5) {
-            System.out.println (
-               type+": p=" + p.toString("%12.8f") +
-               " err=" + err +
-               "\nlower=" + mat.getLowerDeadband() +
-               " upper=" + mat.getUpperDeadband() +
-               "\nJ=\n" + J.toString("%12.6f") +
-               "\nJN=\n" + JN.toString("%12.6f"));
-            PowerFrameMaterial.RADIAL_CLAMP_RATIO = saveRatio;
-            throw new TestException (type+": stiffness error " + err);
-         }
+         checkEquals (
+            "translational stiffness", computeStiffness (mat, p), Jchk, 1e-12);
       }
-      PowerFrameMaterial.RADIAL_CLAMP_RATIO = saveRatio;
    }
 
    /**
@@ -293,43 +94,39 @@ public class PowerFrameMaterialTest extends UnitTest {
    void testEmptyBands () {
       PowerFrameMaterial matE = new PowerFrameMaterial();
       PowerFrameMaterial matM = new PowerFrameMaterial();
-      for (DeadbandBoundary type : DeadbandBoundary.values()) {
-         matE.setDeadbandBoundary (type);
-         matM.setDeadbandBoundary (type);
-         for (int i=0; i<100; i++) {
-            Vector3d k = new Vector3d (rand(1,10), rand(1,10), rand(1,10));
-            Vector3i n = new Vector3i (
-               RandomGenerator.nextInt(1,3), RandomGenerator.nextInt(1,3),
-               RandomGenerator.nextInt(1,3));
-            matE.setStiffness (k);
-            matM.setStiffness (k);
-            matE.setExponents (n);
-            matM.setExponents (n);
-            Vector3d lo = new Vector3d (rand(-1,1), rand(-4,4), rand(-1,3));
-            Vector3d up = new Vector3d (rand(-1,1), rand(-4,4), rand(-1,3));
-            matE.setLowerDeadband (lo);
-            matE.setUpperDeadband (up);
-            checkEquals ("lower deadband", matE.getLowerDeadband(), lo, 0);
-            checkEquals ("upper deadband", matE.getUpperDeadband(), up, 0);
-            Vector3d loM = new Vector3d (lo);
-            Vector3d upM = new Vector3d (up);
-            for (int j=0; j<3; j++) {
-               if (lo.get(j) > up.get(j)) {
-                  double mid = (lo.get(j)+up.get(j))/2;
-                  loM.set (j, mid);
-                  upM.set (j, mid);
-               }
+      for (int i=0; i<100; i++) {
+         Vector3d k = new Vector3d (rand(1,10), rand(1,10), rand(1,10));
+         Vector3i n = new Vector3i (
+            RandomGenerator.nextInt(1,3), RandomGenerator.nextInt(1,3),
+            RandomGenerator.nextInt(1,3));
+         matE.setStiffness (k);
+         matM.setStiffness (k);
+         matE.setExponents (n);
+         matM.setExponents (n);
+         Vector3d lo = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
+         Vector3d up = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
+         matE.setLowerDeadband (lo);
+         matE.setUpperDeadband (up);
+         checkEquals ("lower deadband", matE.getLowerDeadband(), lo, 0);
+         checkEquals ("upper deadband", matE.getUpperDeadband(), up, 0);
+         Vector3d loM = new Vector3d (lo);
+         Vector3d upM = new Vector3d (up);
+         for (int j=0; j<3; j++) {
+            if (lo.get(j) > up.get(j)) {
+               double mid = (lo.get(j)+up.get(j))/2;
+               loM.set (j, mid);
+               upM.set (j, mid);
             }
-            matM.setLowerDeadband (loM);
-            matM.setUpperDeadband (upM);
-            Vector3d p = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
-            checkEquals (
-               type+" empty band force",
-               computeForce (matE, p), computeForce (matM, p), 0);
-            checkEquals (
-               type+" empty band stiffness",
-               computeStiffness (matE, p), computeStiffness (matM, p), 0);
          }
+         matM.setLowerDeadband (loM);
+         matM.setUpperDeadband (upM);
+         Vector3d p = new Vector3d (rand(-1,1), rand(-1,1), rand(-1,1));
+         checkEquals (
+            "empty band force",
+            computeForce (matE, p), computeForce (matM, p), 0);
+         checkEquals (
+            "empty band stiffness",
+            computeStiffness (matE, p), computeStiffness (matM, p), 0);
       }
    }
 
@@ -481,12 +278,8 @@ public class PowerFrameMaterialTest extends UnitTest {
 
    public void test() {
       testRotary();
-      testCartesian();
+      testTranslational();
       testEmptyBands();
-      testProjection (DeadbandBoundary.CYLINDRICAL);
-      testProjection (DeadbandBoundary.SPHERICAL);
-      testStiffness (DeadbandBoundary.CYLINDRICAL);
-      testStiffness (DeadbandBoundary.SPHERICAL);
    }
 
    public static void main (String[] args) {

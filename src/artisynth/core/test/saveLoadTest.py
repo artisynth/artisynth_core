@@ -210,6 +210,10 @@ testSaveLoad ("artisynth.demos.opensim.Arm26FemHumerus")
 testSaveLoad ("artisynth.demos.opensim.Arm26FemElbow")
 testSaveLoad ("artisynth.demos.opensim.InverseArm26")
 
+testSaveLoad ("artisynth.demos.tutorial.PointMeshForces")
+testSaveLoad ("artisynth.demos.tutorial.PointPlaneForces")
+testSaveLoad ("artisynth.demos.tutorial.CylinderRegionWithLinkage")
+
 main.maskFocusStealing (False)
 if main.getMainFrame() == None:
    main.quit()

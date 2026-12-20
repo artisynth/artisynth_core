@@ -50,7 +50,7 @@ import maspack.collision.SurfaceMeshIntersector.RegionType;
  *
  * <p>A builder is not thread-safe.
  *
- * <h3>Algorithm</h3>
+ * <h2>Algorithm</h2>
  *
  * The engine is based on integer winding levels and local start/end
  * pairing, with all geometric decisions made by exact, symbolically

@@ -20,7 +20,9 @@ JAVA_TEST_PROGRAMS = \
 	KinematicTreeTest \
 	MultiPointSpringTest \
 	PointFrameAttachmentTest \
+	PointMeshForceTest \
 	PointParticleAttachmentTest \
+	PointRegionForceTest \
 	PointTargetTest \
 	RigidBodyTest
 

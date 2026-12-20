@@ -66,7 +66,7 @@ public interface BodyConstrainer extends Constrainer, ModelComponent {
    
    /**
     * Implementation of {@link
-    * Constrainer#getUnilateralInfo(ConstraintInfo[],int)} that
+    * Constrainer#getUnilateralInfo(MechSystem.ConstraintInfo[],int)} that
     * controls whether or not penetration tolerances are added to penetration
     * distances.
     *

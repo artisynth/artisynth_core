@@ -279,7 +279,7 @@ public class FrameSpring extends Spring
     * {@code draw} is {@code true}, or not at all otherwise.
     *
     * @param draw if {@code true}, draw the frame D axes
-    * @deprecated Use {@link #setDrawFrameD(AxisDrawStyle)} instead.
+    * @deprecated Use {@link #setDrawFrameD(Renderer.AxisDrawStyle)} instead.
     */
    @Deprecated
    public void setDrawFrameD (boolean draw) {
@@ -291,7 +291,7 @@ public class FrameSpring extends Spring
     * {@code draw} is {@code true}, or not at all otherwise.
     *
     * @param draw if {@code true}, draw the frame C axes
-    * @deprecated Use {@link #setDrawFrameC(AxisDrawStyle)} instead.
+    * @deprecated Use {@link #setDrawFrameC(Renderer.AxisDrawStyle)} instead.
     */
    @Deprecated
    public void setDrawFrameC (boolean draw) {

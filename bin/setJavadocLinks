@@ -241,7 +241,9 @@ sub fixMethodRef {
     $classFile =~ s/\./\//g;
     $classFile =~ s/\$/\./g;
     $classFile = $classFile . ".html";
-    # in html, [] may appear as %5B%5D
+    # arrays may be given as :A, or as [], which in html may appear as
+    # %5B%5D. Convert all of these to [].
+    $methodArgs =~ s/:A/\[\]/g;
     $methodArgs =~ s/%5B%5D/\[\]/g;
     # create an expression for matching the current argument string
     # againts the arguments found in the javadoc file
@@ -288,7 +290,8 @@ sub fixMethodRef {
         }
     }
     if ($jdocUrlVersion eq "1.8") {
-        # argument list is delimited by '-'
+        # argument list is delimited by '-', and arrays are given as ':A'
+        $methodArgs =~ s/\[\]/:A/g;
         return "\@JDOCBEGIN/$classFile\#$methodName-$methodArgs-";
     }
     #elsif ($postscript) {
@@ -333,6 +336,9 @@ sub getMethodTable {
                 $methodname = $constructorName;
             }
             $arglist = $3;
+            # Java 1.8 javadocs denote arrays using ':A'; convert these to
+            # '[]' so they will match the argument strings in the source
+            $arglist =~ s/:A/\[\]/g;
             if ($jdocUrlVersion eq "1.8" and $jdocVersion ne "1.8") {
                # convert argument separators from '-' to ','
                $arglist =~ s/,/-/g;

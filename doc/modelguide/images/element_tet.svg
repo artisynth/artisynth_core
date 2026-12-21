@@ -76,7 +76,7 @@
        height="140.26443"
        width="133.20889" />
     <circle
-       style="fill:#2222fa;fill-opacity:0.98823529;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       style="fill:#2222fa;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
        id="path893"
        cx="99.072929"
        cy="65.7677"
@@ -84,7 +84,7 @@
        inkscape:transform-center-y="-5.0000036"
        r="2.5" />
     <circle
-       style="fill:#2222fa;fill-opacity:0.98823529;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       style="fill:#2222fa;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
        id="circle897"
        cx="174.74376"
        cy="172.92395"
@@ -98,9 +98,9 @@
        cy="206.52603"
        cx="69.439598"
        id="circle899"
-       style="fill:#2222fa;fill-opacity:0.98823529;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1" />
+       style="fill:#2222fa;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1" />
     <circle
-       style="fill:#2222fa;fill-opacity:0.98823529;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
+       style="fill:#2222fa;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:1.40620673;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1"
        id="circle901"
        cx="41.658348"
        cy="159.1656"

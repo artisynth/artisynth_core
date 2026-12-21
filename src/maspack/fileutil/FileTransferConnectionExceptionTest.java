@@ -91,6 +91,13 @@ public class FileTransferConnectionExceptionTest extends UnitTest {
          httpStatus ("HTTP/1.0 500 Internal Server Error"),
          Reason.SERVER_ERROR, 500);
 
+      // status code only, as reported for some responses
+      checkConnection (
+         new FileSystemException (
+            "HEAD method failed for \"http://repo.example.org/x.jar\" " +
+            "with HTTP status 503."),
+         Reason.SERVER_ERROR, 503);
+
       checkOther (httpStatus ("HTTP/1.1 404 Not Found"), "HTTP 404 Not Found");
       checkOther (
          vfs (new FileNotFoundException ("<" + URI + ">")),

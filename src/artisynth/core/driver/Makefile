@@ -7,7 +7,8 @@ PACKAGE_JAVA_FILES =
 
 JAVA_TEST_PROGRAMS = \
 	RootModelManagerTest \
-	LibraryInstallerTest
+	LibraryInstallerTest \
+	OnDemandLibrariesTest
 
 default: build
 

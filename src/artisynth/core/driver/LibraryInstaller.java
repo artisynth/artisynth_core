@@ -599,6 +599,87 @@ public class LibraryInstaller {
    }
 
    /**
+    * Creates a FileManager for downloading jar files into the library
+    * folder, reporting progress to {@code listener}.
+    */
+   private FileManager createFileManager (FileTransferListener listener) {
+      FileManager grabber = new FileManager();
+      // INFO omits FileManager's debug messages, such as "Downloading
+      // file <url> to <path>", which duplicate the listener's messages
+      grabber.setVerbosityLevel (LogLevel.INFO);
+      if (listener != null) {
+         grabber.addTransferListener(listener);
+      }
+      grabber.getTransferMonitor().setPollSleep(100);  // 100ms
+      grabber.setDownloadDir (myLibDir);
+      grabber.setRemoteSource (myRemoteSource);
+      return grabber;
+   }
+
+   /**
+    * Returns the entries of the on-demand jar files in the library list
+    * for the current system, in the order they were listed.
+    *
+    * @return on-demand entries for the current system
+    */
+   public List<LibraryEntry> getOnDemandEntries() {
+      LinkedList<LibraryEntry> entries = new LinkedList<>();
+      for (String jarname : myJarnames) {
+         LibraryEntry entry = myEntries.get (jarname);
+         if (entry != null && entry.isOnDemand()) {
+            entries.add (entry);
+         }
+      }
+      return entries;
+   }
+
+   /**
+    * Returns {@code true} if the jar file {@code jarname} is present in the
+    * library folder and, if its entry has a pinned SHA-256 hash, matches
+    * that hash. No server is contacted.
+    *
+    * @param jarname name of the jar file
+    * @return {@code true} if the jar file is present and valid
+    */
+   public boolean jarIsPresent (String jarname) throws IOException {
+      File jfile = new File (myLibDir, jarname);
+      if (!jfile.isFile()) {
+         return false;
+      }
+      LibraryEntry entry = myEntries.get (jarname);
+      if (entry != null && entry.getSha256() != null) {
+         return Hasher.sha256 (jfile).equalsIgnoreCase (entry.getSha256());
+      }
+      return true;
+   }
+
+   /**
+    * Downloads the jar file {@code jarname}, which should be in the library
+    * list, into the library folder, replacing any existing copy. Older
+    * versions of it are then removed. This is used to install on-demand
+    * jar files.
+    *
+    * <p>The download can be cancelled by interrupting the calling thread,
+    * in which case a {@link FileTransferCancelledException} is thrown.
+    * Connection and server failures are reported by exceptions that
+    * contain a {@link FileTransferConnectionException} (see {@link
+    * #isConnectionException}).
+    *
+    * @param jarname name of the jar file
+    * @param listener if not {@code null}, receives progress events
+    * (which are sent from a different thread)
+    */
+   public void installJar (String jarname, FileTransferListener listener)
+      throws Exception {
+      if (!myJarnames.contains (jarname)) {
+         throw new IllegalArgumentException (
+            "Jar file "+jarname+" is not in the library list");
+      }
+      downloadJar (createFileManager (listener), jarname);
+      removeOldJars();
+   }
+
+   /**
     * Verify that all jar files are present and, if requested, updated.
     * 
     * @param updateLibs if {@code true}, verifies that each jar file
@@ -610,16 +691,8 @@ public class LibraryInstaller {
       boolean allOK = true;
       int numDownloads = 0;
       if (myJarnames.size() > 0) {
-         FileManager grabber = new FileManager();
-         // INFO omits FileManager's debug messages, such as "Downloading
-         // file <url> to <path>", which duplicate the listener's messages
-         grabber.setVerbosityLevel (LogLevel.INFO);
-         FileTransferListener listener =
-            new DefaultConsoleFileTransferListener();
-         grabber.addTransferListener(listener);
-         grabber.getTransferMonitor().setPollSleep(100);  // 100ms
-         grabber.setDownloadDir (myLibDir);
-         grabber.setRemoteSource (myRemoteSource);
+         FileManager grabber =
+            createFileManager (new DefaultConsoleFileTransferListener());
          for (String jarname : myJarnames) {
             File jfile = new File (myLibDir, jarname);
             LibraryEntry entry = myEntries.get (jarname);

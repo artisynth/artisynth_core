@@ -117,12 +117,17 @@ public class FileTransferConnectionException extends FileTransferException {
    private static final Pattern myStatusPattern =
       Pattern.compile ("HTTP/[0-9.]+\\s+([0-9]{3})\\s*([A-Za-z][A-Za-z ]*)?");
 
+   private static final Pattern myStatusCodePattern =
+      Pattern.compile ("HTTP status ([0-9]{3})\\b");
+
    /**
     * Returns the HTTP status reported by a VFS exception in the cause chain
     * of {@code t}, as a two-element array giving the status code and reason
     * phrase, or {@code null} if none is found. VFS reports an HTTP failure
-    * as a {@code FileSystemException} whose message contains the server's
-    * status line (e.g., "HTTP/1.1 503 Service Unavailable").
+    * as a {@code FileSystemException} whose message contains either the
+    * server's status line (e.g., "HTTP/1.1 503 Service Unavailable"), or
+    * only the status code (e.g., "with HTTP status 503."), depending on the
+    * response. In the latter case the reason phrase is empty.
     */
    static String[] findHttpStatus (Throwable t) {
       for ( ; t != null; t = (t.getCause() == t ? null : t.getCause())) {
@@ -131,6 +136,10 @@ public class FileTransferConnectionException extends FileTransferException {
             if (m.find()) {
                String phrase = (m.group(2) != null ? m.group(2).trim() : "");
                return new String[] { m.group(1), phrase };
+            }
+            m = myStatusCodePattern.matcher (t.getMessage());
+            if (m.find()) {
+               return new String[] { m.group(1), "" };
             }
          }
       }

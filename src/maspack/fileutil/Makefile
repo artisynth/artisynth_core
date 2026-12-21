@@ -4,7 +4,8 @@ PACKAGE_NAME = maspack.fileutil
 PACKAGE_JAVA_FILES = 
 
 JAVA_TEST_PROGRAMS = \
-	NativeLibraryManagerTest
+	NativeLibraryManagerTest \
+	FileTransferConnectionExceptionTest
 
 OTHER_CLASSES = 
 

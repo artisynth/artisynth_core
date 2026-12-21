@@ -11,7 +11,6 @@ ARTISYNTH_HOME="`cd \"$D\" 2>/dev/null && pwd || echo \"$D\"`"
 # now go and get the classes needed ...
 cd $ARTISYNTH_HOME/classes
 cat > $CLASSLIST << EOF
-artisynth/core/driver/LibraryInstaller.class
 maspack/util/ClassFinder.class
 maspack/util/Clonable.class
 maspack/util/ReaderTokenizer.class
@@ -22,6 +21,9 @@ maspack/util/Logger\$LogLevel.class
 maspack/util/PathFinder.class
 maspack/util/StreamLogger.class
 EOF
+# LibraryInstaller and its nested classes
+ls artisynth/core/driver/LibraryInstaller.class \
+   artisynth/core/driver/LibraryInstaller\$*.class >> $CLASSLIST
 find maspack/fileutil -name '*.class' >> $CLASSLIST
 find maspack/crypt -name '*.class' >> $CLASSLIST
 # ... and build the jar file

@@ -375,6 +375,12 @@ public class FileManager {
 
    // make first character l
    private static String uncap(String word) {
+      if (word == null || word.length() == 0) {
+         return String.valueOf(word);
+      }
+      if (word.length() > 1 && Character.isUpperCase(word.charAt(1))) {
+         return word; // leave acronyms such as "HTTP" alone
+      }
       char chars[] = word.toCharArray();
       chars[0] = Character.toLowerCase(chars[0]);
       return new String( chars );
@@ -431,10 +437,9 @@ public class FileManager {
          sha1 = new String(hash);
 
       } catch (FileSystemException e) {
-         String msg = decodeVFSMessage(e);
-         throw new FileTransferException("Cannot obtain remote hash: " + uncap(msg), e);
+         throw createException("Cannot obtain remote hash: ", e, hashURI);
       } catch (IOException e) {
-         throw new FileTransferException("Cannot read hash from input stream: " + uncap(e.getMessage()), e);
+         throw createException("Cannot read hash from input stream: ", e, hashURI);
       } finally {
          closeQuietly(in);
          cacher.release();
@@ -643,10 +648,7 @@ public class FileManager {
          // download file
          cacher.cache(source, dest, myTransferMonitor);
       } catch (FileSystemException e) {
-
-         String msg = decodeVFSMessage(e);
-         throw new FileTransferException(msg, e);
-
+         throw createException(null, e, source);
       } finally {
          cacher.release();
       }
@@ -696,8 +698,7 @@ public class FileManager {
          // download file
          cacher.copy(source, dest, myTransferMonitor);
       } catch (FileSystemException e) {
-         String msg = decodeVFSMessage(e);
-         throw new FileTransferException(msg, e);
+         throw createException(null, e, dest);
       } finally {
          cacher.release();
       }
@@ -905,13 +906,17 @@ public class FileManager {
       }
 
       // download file if we need to
+      FileTransferException fetchEx = null;
       if (fetch) {
          try {
             dest = getRemote(dest, source);
+         } catch (FileTransferCancelledException e) {
+            throw e;
          } catch (FileTransferException e) {
             String msg = "Failed to fetch remote file <" + source + ">";
             logger.error(msg +", " +e.getMessage());
             exceptionStack.add(e);
+            fetchEx = e;
          }
       } else {
          logger.debug("File '" + dest
@@ -921,9 +926,13 @@ public class FileManager {
       // at this point, we should have a file unless download failed 
       // and we have no local copy
       if (dest == null || !dest.exists()) {
+         if (fetchEx instanceof FileTransferConnectionException) {
+            // let callers find out the server couldn't be reached
+            throw fetchEx;
+         }
          String msg = "Unable to find or create file " + dest + " <" 
          + source.toString() + ">";
-         throw new FileTransferException(msg);
+         throw new FileTransferException(msg, fetchEx);
       }
       lastFile = dest;
       lastWasRemote = fetch;
@@ -1211,6 +1220,26 @@ public class FileManager {
     * 
     * @param log message logger
     */
+   /**
+    * Requests that downloads be cancelled, or clears such a request. While
+    * the request is set, a download in progress is stopped after its next
+    * block of data, and new downloads fail immediately, in both cases with a
+    * {@link FileTransferCancelledException}, and with any partially
+    * downloaded file removed. Downloads are also cancelled if the
+    * downloading thread is interrupted. This method may be called from any
+    * thread, such as a GUI thread handling a cancel button.
+    */
+   public void setCancelRequested (boolean enable) {
+      cacher.setCancelRequested (enable);
+   }
+
+   /**
+    * Returns {@code true} if cancellation of downloads has been requested.
+    */
+   public boolean isCancelRequested () {
+      return cacher.isCancelRequested();
+   }
+
    public static void setLogger(Logger log) {
       logger = log;
    }
@@ -1485,6 +1514,54 @@ public class FileManager {
       return staticGet(destName, sourceName, DEFAULT_OPTIONS);
    }
 
+   /**
+    * Creates an exception describing a failed operation involving {@code
+    * uri}. If the failure was caused by a connection or server problem, the
+    * exception is a {@link FileTransferConnectionException}. If {@code e}
+    * is already a {@code FileTransferException}, it is returned unchanged.
+    *
+    * @param prefix if not {@code null}, starts the exception's message
+    * @param e exception describing the failure
+    * @param uri URI involved in the operation, used to find the server name
+    */
+   static FileTransferException createException (
+      String prefix, Throwable e, URIx uri) {
+
+      if (e instanceof FileTransferException) {
+         return (FileTransferException)e;
+      }
+      String host = null;
+      if (uri != null) {
+         try {
+            host = uri.getHost();
+         }
+         catch (Exception ignore) {
+         }
+      }
+      FileTransferConnectionException ce =
+         FileTransferConnectionException.create (e, host);
+      if (ce != null) {
+         if (prefix == null) {
+            return ce;
+         }
+         return new FileTransferConnectionException (
+            prefix + uncap(ce.getMessage()), e, ce.getReason(), host,
+            ce.getHttpStatus());
+      }
+      String msg;
+      String[] status = FileTransferConnectionException.findHttpStatus (e);
+      if (status != null) {
+         msg = "HTTP " + status[0] +
+            (status[1].length() > 0 ? " " + status[1] : "") +
+            (uri != null ? " for <" + uri + ">" : "");
+      }
+      else {
+         msg = decodeVFSMessage(e);
+      }
+      return new FileTransferException(
+         prefix == null ? msg : prefix + uncap(msg), e);
+   }
+
    // Decode VFS messages to create our own message string
    private static String decodeVFSMessage(Throwable t) {
 
@@ -1495,9 +1572,14 @@ public class FileManager {
       if (root instanceof java.net.UnknownHostException) {
          msg = "Cannot connect to server <" + root.getMessage() +
          ">, check your internet connection or the server address";
-      } else if (root instanceof FileNotFoundException) {
+      } else if (root instanceof FileNotFoundException &&
+                 root.getMessage() != null &&
+                 root.getMessage().startsWith("<")) {
+         // missing remote file, reported as "<uri>"
          msg = "Cannot find file " + root.getMessage();        
       } else {
+         // includes local file errors, reported by java.io as
+         // "<path> (<reason>)", such as "x.jar (Permission denied)"
          msg = root.getMessage();
       }
 
@@ -1635,8 +1717,8 @@ public class FileManager {
 
          } catch (FileSystemException e) {
             cacher.release();
-            String msg = "Failed to open remote file <" + source + ">";
-            throw new FileTransferException(msg, e);
+            String msg = "Failed to open remote file <" + source + ">: ";
+            throw createException(msg, e, source);
          }
       } else {
          logger.debug("Local file '" + localCopy + "' exists.");

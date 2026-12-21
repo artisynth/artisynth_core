@@ -30,12 +30,13 @@ exit /B 1
 set "CP=%AH%\classes"
 
 REM The outer loop strips '#' comments and skips blank and comment lines; the
-REM inner loop splits what remains into words. The work is done in :addJar,
-REM outside of any parenthesized block, so that paths containing ')' or '!'
-REM (such as "C:\Program Files (x86)") are handled correctly.
+REM inner loop takes the first word, which is a jar file name only if there
+REM is no system specifier (later words may be attributes). The work is done
+REM in :addJar, outside of any parenthesized block, so that paths containing
+REM ')' or '!' (such as "C:\Program Files (x86)") are handled correctly.
 for /f "usebackq eol=# tokens=1 delims=#" %%L in ("%AH%\lib\LIBRARIES") do (
-   for /f "tokens=1,2" %%a in ("%%L") do (
-      if "%%b"=="" if /i "%%~xa"==".jar" call :addJar "%%a"
+   for /f "tokens=1" %%a in ("%%L") do (
+      if /i "%%~xa"==".jar" call :addJar "%%a"
    )
 )
 if not defined ADD_ENV goto printCP

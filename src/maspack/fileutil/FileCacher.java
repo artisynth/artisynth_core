@@ -9,6 +9,7 @@ package maspack.fileutil;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
@@ -53,6 +54,10 @@ public class FileCacher {
    HashMap<URIxMatcher,SimpleIdentityRepository> identMap;
    SimpleIdRepoFactory myIdFactory;
    boolean initialized = false;
+   volatile boolean myCancelRequested = false;
+
+   // size of the buffer used to copy file content
+   static final int COPY_BUFFER_SIZE = 64*1024;
 
    public FileCacher () {
 
@@ -79,6 +84,81 @@ public class FileCacher {
       initialized = false;
    }
 
+   /**
+    * Requests that transfers made by {@link #cache} be cancelled, or clears
+    * such a request. While the request is set, a transfer in progress is
+    * stopped after its next block of data, and new transfers fail
+    * immediately, in both cases with a {@link
+    * FileTransferCancelledException}. Transfers are also cancelled if the
+    * transferring thread is interrupted. This method may be called from any
+    * thread.
+    */
+   public void setCancelRequested (boolean enable) {
+      myCancelRequested = enable;
+   }
+
+   /**
+    * Returns {@code true} if cancellation of transfers has been requested.
+    */
+   public boolean isCancelRequested () {
+      return myCancelRequested;
+   }
+
+   private void checkCancelled (URIx uri) {
+      if (myCancelRequested || Thread.currentThread().isInterrupted()) {
+         throw new FileTransferCancelledException (
+            "Transfer of <" + uri + "> cancelled");
+      }
+   }
+
+   /**
+    * Copies the content of one file to another in blocks, checking for
+    * cancellation between blocks. Unlike FileObject.copyFrom(), this allows
+    * a transfer to be stopped part way through. Both files' streams are
+    * closed on return.
+    */
+   private void copyContent (FileObject src, FileObject dst, URIx uri)
+      throws IOException {
+      InputStream in = src.getContent().getInputStream();
+      boolean cancelled = false;
+      try {
+         OutputStream out = dst.getContent().getOutputStream();
+         try {
+            byte[] buf = new byte[COPY_BUFFER_SIZE];
+            int n;
+            while ((n = in.read (buf)) != -1) {
+               checkCancelled (uri);
+               out.write (buf, 0, n);
+            }
+         }
+         finally {
+            out.close();
+         }
+      }
+      catch (FileTransferCancelledException e) {
+         cancelled = true;
+         throw e;
+      }
+      finally {
+         if (cancelled && src.getFileSystem() != dst.getFileSystem()) {
+            // Closing the stream of a partially read HTTP response reads the
+            // rest of the response (so the connection can be reused), which
+            // defeats cancellation. Closing the source file system first
+            // closes the connection instead, so the stream closes at once.
+            try {
+               manager.closeFileSystem (src.getFileSystem());
+            }
+            catch (Exception ignore) {
+            }
+         }
+         try {
+            in.close();
+         }
+         catch (IOException ignore) {
+         }
+      }
+   }
+
    public void addAuthenticator(URIxMatcher matcher, UserAuthenticator auth) {
       authMap.put(matcher, auth);
    }
@@ -87,6 +167,12 @@ public class FileCacher {
    addIdentityRepository(URIxMatcher matcher, SimpleIdentityRepository repo) {
       identMap.put(matcher, repo);
    }
+
+   /** Timeout for connecting to an HTTP server, in milliseconds */
+   public static final int HTTP_CONNECT_TIMEOUT_MSEC = 15000;
+
+   /** Timeout for waiting for data from an HTTP server, in milliseconds */
+   public static final int HTTP_READ_TIMEOUT_MSEC = 30000;
 
    public static void setDefaultFsOptions(FileSystemOptions opts)
    throws FileSystemException {
@@ -106,6 +192,14 @@ public class FileCacher {
       TrustStrategy[] ts = {new UnsafeTrustStrategy()};
       HttpFileSystemConfigBuilder httpBuilder = HttpFileSystemConfigBuilder.getInstance();
       WebdavFileSystemConfigBuilder webdavBuilder = WebdavFileSystemConfigBuilder.getInstance();
+
+      // Without timeouts, a server that accepts the connection but never
+      // responds blocks a transfer forever, and an unreachable host blocks
+      // it for the operating system's TCP timeout (often several minutes).
+      // The read timeout applies to each read, so slow but steady transfers
+      // are not affected.
+      httpBuilder.setConnectionTimeout(opts, HTTP_CONNECT_TIMEOUT_MSEC);
+      httpBuilder.setSoTimeout(opts, HTTP_READ_TIMEOUT_MSEC);
 
       // allow all SSL connections
       httpBuilder.setTrustStrategies(opts, ts);
@@ -171,6 +265,8 @@ public class FileCacher {
    public File cache(URIx uri, File cacheFile, FileTransferMonitor monitor)
       throws FileSystemException {
 
+      checkCancelled (uri);
+
       // For atomic operation, first download to temporary directory
       File tmpCacheFile = new File(cacheFile.getAbsolutePath() + TMP_EXTENSION);
       URIx cacheURI = new URIx(cacheFile.getAbsoluteFile());
@@ -201,7 +297,8 @@ public class FileCacher {
       // transfer content
       try {
          if (remoteFile.isFile()) {
-            localTempFile.copyFrom(remoteFile, Selectors.SELECT_SELF);
+            // copied in blocks so that the transfer can be cancelled
+            copyContent (remoteFile, localTempFile, uri);
          } else if (remoteFile.isFolder()) {
             // final FileObject fileSystem = manager.createFileSystem(remoteFile);
             localTempFile.copyFrom(remoteFile, new AllFileSelector());
@@ -211,11 +308,21 @@ public class FileCacher {
          if (monitor != null) {
             monitor.fireCompleteEvent(localTempFile);
          }
+      } catch (FileTransferCancelledException e) {
+         // remove the partial file
+         localTempFile.delete();
+         throw e;
       } catch (Exception e) {
          // try to delete local file
          localTempFile.delete();
-         throw new RuntimeException("Failed to complete transfer of " +
-         remoteFile.getURL() + " to " + localTempFile.getURL(), e);
+         // if cancelled, the failure was probably caused by the cancellation
+         checkCancelled (uri);
+         // include the root cause, since it usually says what went wrong
+         // (e.g., "Permission denied")
+         String rootMsg = FileTransferException.getRootThrowable(e).getMessage();
+         throw FileManager.createException (
+            "Failed to complete transfer of " + remoteFile.getURL() + " to " +
+            localTempFile.getURL() + (rootMsg != null ? ": " : ""), e, uri);
       } finally {
          // close files if we need to
          localTempFile.close();

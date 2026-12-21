@@ -497,9 +497,12 @@ public class Launcher {
             installer.removeOldJars();
          }
          catch (Exception e) {
-            if (installer.isConnectionException (e)) {
+            if (e instanceof FileTransferCancelledException) {
+               System.out.println ("Library update cancelled");
+            }
+            else if (installer.isConnectionException (e)) {
                System.out.println (
-                  "ERROR: can't connect to ArtiSynth server: "
+                  "ERROR: can't connect to library server: "
                   +e.getMessage());
             }
             else {

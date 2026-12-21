@@ -23,6 +23,7 @@ public class Hasher {
 
    public static final String SHA1 = "SHA1";
    public static final String MD5 = "MD5";
+   public static final String SHA256 = "SHA-256";
    
    public static byte[] hash(File file, String alg) throws IOException, NoSuchAlgorithmException  {
 
@@ -72,5 +73,22 @@ public class Hasher {
    public static String sha1(String fileName) throws IOException {
       return sha1(new File(fileName));
    }   
+
+   /**
+    * Computes the SHA-256 hash of a file.
+    *
+    * @param file file to compute the hash of
+    * @return the 32-byte hash as a hex-encoded String
+    */
+   public static String sha256(File file) throws IOException {
+      byte[] sum = null;
+      try {
+         sum = hash(file, SHA256);
+      } catch (NoSuchAlgorithmException e) {
+         // every Java platform is required to support SHA-256
+         throw new IOException ("SHA-256 not supported", e);
+      }
+      return Base16.encode(sum);
+   }
    
 }

@@ -18,13 +18,23 @@ import maspack.util.*;
 public class JythonInit {
    PyStringMap myBaseLocals = null;
    
+   static {
+      // Set the cache dir and make sure PYTHON_CACHEDIR_SKIP is set to false,
+      // as that disables package scanning and hence wildcard imports.  Doing
+      // this as class init time using system properties as setting them later
+      // in createDefaultRun() properties did not work.
+      File jythonCacheDir = new File(ArtisynthPath.getCacheDir(), "jython");
+      System.out.println ("cache at " + jythonCacheDir.toString());
+      System.setProperty (
+         RegistryKey.PYTHON_CACHEDIR, jythonCacheDir.toString());
+      System.setProperty (
+         RegistryKey.PYTHON_CACHEDIR_SKIP, "false");
+   }
+
    public static Properties createDefaultProperties () {
       // Jython 2.7: turn off site import since required files unavailable
       Options.importSite = false;
       Properties props = new Properties();
-      File jythonCacheDir = new File(ArtisynthPath.getCacheDir(), "jython");
-      props.setProperty (
-         RegistryKey.PYTHON_CACHEDIR, jythonCacheDir.toString());
       props.setProperty (RegistryKey.PYTHON_IO_ENCODING, "utf-8");
       return props;
    }
@@ -33,6 +43,7 @@ public class JythonInit {
    // this class
    private JythonInit() {
       String initFileName = "matrixBindings.py";
+      //String initFileName = "test.py";
       Properties props = createDefaultProperties();
       PySystemState.initialize(null, props);
       InputStream bindings = null;

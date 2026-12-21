@@ -59,6 +59,24 @@
 # libraries still reference them by their fixed, unversioned names. Link
 # names should not be listed in lib/OBSOLETE.
 #
+# Jar file entries can end with the following attributes, in any order:
+#
+#   ondemand          the file is not installed with the other libraries,
+#                     but only when code requests it; if present, it is
+#                     updated and its old versions removed as usual. Only
+#                     allowed for entries with a system specifier.
+#   maven=<groupId>   the file is obtained from Maven Central instead of
+#                     the ArtiSynth file server, with the artifact id,
+#                     version and classifier taken from the file name.
+#   url=<url>         the file is obtained from <url>.
+#   sha256=<hash>     SHA-256 hash of the file (64 hex digits). Downloads are
+#                     checked against it, and an existing file is replaced if
+#                     it doesn't match. Required with maven= or url=.
+#
+# For example:
+#
+#   Linux64 jave-nativebin-linux64-4.2.0.jar ondemand maven=ws.schild sha256=...
+#
 # Libraries that are no longer required should be listed in lib/OBSOLETE, so
 # that they are removed. Wildcards ('*') are not allowed in this file.
 #
@@ -67,7 +85,7 @@ jass.jar
 javaosc.jar
 jipopt.jar
 jmf.jar
-jython-2.7.3.jar
+jython-2.7.4.jar
 looks.jar
 quickhull3d.jar
 vclipx.jar

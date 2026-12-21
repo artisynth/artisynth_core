@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -516,8 +517,12 @@ public class LibraryInstaller {
          }
       }
       catch (Exception e) {
-         if (installer.isConnectionException(e)) {
-            System.out.println (e.getMessage());
+         if (installer.isConnectionException(e) ||
+             e instanceof IOException ||
+             e instanceof FileTransferCancelledException) {
+            // expected kinds of failure, such as an unreadable LIBRARIES
+            // file, for which a stack trace is just noise
+            System.out.println ("Error: "+messageOf(e));
          }
          else {
             e.printStackTrace();
@@ -548,8 +553,10 @@ public class LibraryInstaller {
    public int verifyNativeLibs (boolean updateLibs) throws Exception {
       boolean allOK = true;
       int numDownloads = 0;
-      NativeLibraryManager.setLibDir (myLibDir.toString());
       if (myLibnames.size() > 0) {
+         // only set when needed, since it creates the system's native
+         // library folder (e.g., lib/Windows64)
+         NativeLibraryManager.setLibDir (myLibDir.toString());
          int oldFlags = NativeLibraryManager.getFlags();
          int newFlags = NativeLibraryManager.VERBOSE;
          if (updateLibs) {
@@ -571,7 +578,7 @@ public class LibraryInstaller {
                   throw e;
                }
                System.out.println ("Error installing or updating "+libname+":");
-               System.out.println (e.getMessage());
+               System.out.println (messageOf (e));
                allOK = false;
             }
          }
@@ -633,7 +640,7 @@ public class LibraryInstaller {
                   }
                   System.out.println (
                      "Failed to download jar file "+displayName(jfile)+":");
-                  System.out.println (e.getMessage());
+                  System.out.println (messageOf (e));
                   allOK = false;
                }
             }
@@ -653,7 +660,7 @@ public class LibraryInstaller {
                   }
                   System.out.println (
                      "Failed to update jar file "+displayName(jfile)+":");
-                  System.out.println (e.getMessage());
+                  System.out.println (messageOf (e));
                }
             }
          }
@@ -724,20 +731,60 @@ public class LibraryInstaller {
                "SHA-256 hash of "+url+" does not match the library list");
          }
          try {
-            Files.move (
-               tmp.toPath(), jfile.toPath(),
-               StandardCopyOption.ATOMIC_MOVE,
-               StandardCopyOption.REPLACE_EXISTING);
+            try {
+               Files.move (
+                  tmp.toPath(), jfile.toPath(),
+                  StandardCopyOption.ATOMIC_MOVE,
+                  StandardCopyOption.REPLACE_EXISTING);
+            }
+            catch (AtomicMoveNotSupportedException e) {
+               Files.move (
+                  tmp.toPath(), jfile.toPath(),
+                  StandardCopyOption.REPLACE_EXISTING);
+            }
          }
-         catch (AtomicMoveNotSupportedException e) {
-            Files.move (
-               tmp.toPath(), jfile.toPath(),
-               StandardCopyOption.REPLACE_EXISTING);
+         catch (java.nio.file.FileSystemException e) {
+            // the message of these exceptions usually gives only the file
+            // names, so describe the failure instead
+            throw new IOException (
+               "Can't replace "+displayName(jfile)+": "+fileErrorReason(e), e);
          }
       }
       finally {
          tmp.delete(); // no effect if moved
       }
+   }
+
+   /**
+    * Returns the reason for a {@code java.nio.file.FileSystemException}. Its
+    * message usually gives only the file names involved, and the reason is
+    * often {@code null}; in particular, on Windows, replacing a file that is
+    * open in another program gives an {@code AccessDeniedException} with no
+    * reason.
+    */
+   static String fileErrorReason (java.nio.file.FileSystemException e) {
+      if (e.getReason() != null) {
+         return e.getReason();
+      }
+      else if (e instanceof AccessDeniedException) {
+         return "access denied (it may be in use by another program)";
+      }
+      else {
+         return e.getClass().getSimpleName();
+      }
+   }
+
+   /**
+    * Returns the message of an exception for printing, or its class name if
+    * it has no message.
+    */
+   static String messageOf (Throwable e) {
+      if (e instanceof java.nio.file.FileSystemException) {
+         java.nio.file.FileSystemException fe =
+            (java.nio.file.FileSystemException)e;
+         return fe.getMessage() + ": " + fileErrorReason (fe);
+      }
+      return e.getMessage() != null ? e.getMessage() : e.toString();
    }
 
    /**

@@ -213,7 +213,13 @@ public class FileTransferConnectionException extends FileTransferException {
    }
 
    private static String rootMessage (Throwable t) {
-      return getRootThrowable(t).getMessage();
+      String msg = getRootThrowable(t).getMessage();
+      if (msg != null) {
+         // remove the name of the failed system call that some JDKs append
+         // on Windows (e.g., "Connection refused: getsockopt")
+         msg = msg.replaceFirst (": (getsockopt|connect)$", "");
+      }
+      return msg;
    }
 
    private static String capitalize (String str) {

@@ -107,6 +107,14 @@ public class FileTransferConnectionExceptionTest extends UnitTest {
          "Prefix: cannot connect to server repo.example.org, " +
          "check your internet connection or the server address");
 
+      // the system call name some JDKs append on Windows is removed
+      fe = FileManager.createException (
+         null, vfs (new ConnectException ("Connection refused: getsockopt")),
+         URI);
+      checkEquals (
+         "message", fe.getMessage(),
+         "Cannot connect to server repo.example.org: Connection refused");
+
       // existing FileTransferExceptions are returned unchanged
       FileTransferCancelledException cancelled =
          new FileTransferCancelledException ("cancelled");

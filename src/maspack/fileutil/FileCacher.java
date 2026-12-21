@@ -343,8 +343,14 @@ public class FileCacher {
          }
       } catch (Exception e) {
          localCacheFile.delete(); // delete if possible
-         throw new RuntimeException("Failed to atomically move " +
-         "to " + localCacheFile.getURL(), e);
+         tmpCacheFile.delete(); // remove the downloaded copy
+         // include the root cause, which usually gives the reason (e.g., on
+         // Windows, that the file is in use by another program)
+         Throwable root = FileTransferException.getRootThrowable(e);
+         String reason =
+            (root.getMessage() != null ? root.getMessage() : root.toString());
+         throw new FileTransferException("Failed to move download to " +
+            cacheFile + ": " + reason, e);
       }
 
       return cacheFile;

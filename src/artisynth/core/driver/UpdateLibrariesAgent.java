@@ -59,7 +59,8 @@ public class UpdateLibrariesAgent implements ActionListener {
       /**
        * Restores System.out and System.err. Called when the task finishes,
        * or when it is cancelled, since the task can continue running
-       * after cancellation (downloads are not interruptible).
+       * briefly after cancellation (until the download notices the
+       * interrupt).
        */
       synchronized void restoreStreams() {
          if (myOut != null) {
